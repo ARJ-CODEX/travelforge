@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="TravelForge suitcase, compass, route, and location pin icon">
+  <title>TravelForge suitcase compass route location icon</title>
+  <!-- TravelForge icon by A.R.J. Clean flat 2D fusion: a strapped suitcase whose
+       front clasp is a compass dial, with a dotted route looping around the case
+       from a start dot to a destination location pin. FORGE glossy black, shiny
+       gold, and vivid glossy red only; no white or off-white anywhere.
+       Transparent outside the black brand frame; black only inside it.
+       All artwork stays inside the central maskable safe zone. -->
+  <defs>
+    <clipPath id="case-clip">
+      <rect x="128" y="182" width="240" height="214" rx="40"/>
+    </clipPath>
+  </defs>
+
+  <!-- Brand frame: transparent outside, glossy black inside. -->
+  <rect x="28" y="28" width="456" height="456" rx="104" fill="#0b0b0f"/>
+  <rect x="28" y="28" width="456" height="456" rx="104" fill="none" stroke="#d4af37" stroke-width="10"/>
+
+  <!-- Dotted route looping around the suitcase to the destination pin. -->
+  <path d="M104 348 C104 424 176 442 256 442 C350 442 408 424 408 348 C408 282 402 238 394 202"
+        fill="none" stroke="#d4af37" stroke-width="14" stroke-linecap="round" stroke-dasharray="0.1 28"/>
+  <circle cx="104" cy="348" r="16" fill="#d90429" stroke="#d4af37" stroke-width="7"/>
+
+  <!-- Suitcase handle and wheels (body drawn over their inner halves). -->
+  <rect x="196" y="116" width="104" height="72" rx="24" fill="none" stroke="#d4af37" stroke-width="16"/>
+  <path d="M220 116 H276" fill="none" stroke="#f0c94f" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="176" cy="404" r="14" fill="#d90429" stroke="#d4af37" stroke-width="6"/>
+  <circle cx="320" cy="404" r="14" fill="#d90429" stroke="#d4af37" stroke-width="6"/>
+
+  <!-- Suitcase body with glossy sheen, red straps, and top seam. -->
+  <rect x="128" y="182" width="240" height="214" rx="40" fill="#1c1c26"/>
+  <g clip-path="url(#case-clip)">
+    <polygon points="146,182 252,182 188,396 128,396 128,230" fill="#292936"/>
+    <rect x="166" y="182" width="28" height="214" fill="#d90429"/>
+    <rect x="302" y="182" width="28" height="214" fill="#d90429"/>
+    <rect x="176" y="182" width="7" height="214" fill="#e8263f"/>
+    <rect x="312" y="182" width="7" height="214" fill="#e8263f"/>
+    <rect x="128" y="220" width="240" height="6" fill="#9a7b1e"/>
+  </g>
+  <rect x="128" y="182" width="240" height="214" rx="40" fill="none" stroke="#d4af37" stroke-width="13"/>
+
+  <!-- Handle mounts and strap latches. -->
+  <rect x="202" y="166" width="24" height="30" rx="8" fill="#d4af37"/>
+  <rect x="270" y="166" width="24" height="30" rx="8" fill="#d4af37"/>
+  <rect x="158" y="196" width="44" height="30" rx="9" fill="#d4af37"/>
+  <rect x="294" y="196" width="44" height="30" rx="9" fill="#d4af37"/>
+  <rect x="172" y="206" width="16" height="10" rx="5" fill="#0b0b0f"/>
+  <rect x="308" y="206" width="16" height="10" rx="5" fill="#0b0b0f"/>
+
+  <!-- Compass dial as the suitcase front clasp; needle points to the pin. -->
+  <circle cx="248" cy="292" r="80" fill="#0b0b0f" stroke="#d4af37" stroke-width="13"/>
+  <circle cx="248" cy="292" r="63" fill="none" stroke="#9a7b1e" stroke-width="4"/>
+  <g stroke="#d4af37" stroke-width="9" stroke-linecap="round">
+    <line x1="248" y1="226" x2="248" y2="242"/>
+    <line x1="248" y1="342" x2="248" y2="358"/>
+    <line x1="182" y1="292" x2="198" y2="292"/>
+    <line x1="298" y1="292" x2="314" y2="292"/>
+  </g>
+  <polygon points="248,216 259,240 237,240" fill="#d90429"/>
+  <polygon points="300,240 259,303 237,281" fill="#d90429"/>
+  <polygon points="196,344 237,281 259,303" fill="#d4af37"/>
+  <circle cx="248" cy="292" r="17" fill="#d4af37" stroke="#0b0b0f" stroke-width="7"/>
+  <circle cx="248" cy="292" r="6" fill="#d90429"/>
+
+  <!-- Destination location pin at the end of the route. -->
+  <path d="M394 204 C376 178 360 160 360 136 a34 34 0 1 1 68 0 c0 24 -16 42 -34 68 Z"
+        fill="#d90429" stroke="#d4af37" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M376 112 a26 26 0 0 1 18 -8" fill="none" stroke="#e8263f" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="394" cy="136" r="14" fill="#0b0b0f" stroke="#f0c94f" stroke-width="6"/>
+</svg>

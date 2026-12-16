@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to TravelForge are recorded here. TravelForge is an installable offline app for Android and Windows by A.R.J (FORGE brand).
+
+## Unreleased
+
+- Usability pass for new users: first-launch welcome with three first steps and a clearly labeled sample trip; empty Dashboard/Trips/trip sections each show one primary action (with sample-trip, clear-search, and start-planning shortcuts where useful); trip creation requires only a title, with timezone/budget/travelers/notes under "More options"; required fields are marked with * in every form and forms state what is required; trip tabs show item counts; Back is hidden at the Dashboard root where it would be a dead control; phone menu button is labeled "Menu" and the drawer has a Close menu button; duplicate add buttons and empty totals/progress cards removed; "Export .ics" renamed to "Export calendar (.ics)"; Archive/Restore labels clarified; delete confirmations name the item; Guide gained a three-step summary and contents; sample-trip loading moved out of Settings into its own card.
+- Fixed a budget data-loss bug found in visual testing: adding or editing any trip item re-sanitized the trip and silently reset its budget amount and currency. The sanitizer now accepts the stored flat budget fields as well as the nested form, with a regression test.
+- Pro & support: clear in-app paid path with entitlement flags for planned Pro extras (advanced budget reports, custom packing templates, trip sharing packs, optional encrypted sync) while every current feature stays free. License-key entry validates format and checksum on-device and stores only the last 4 characters as pending verification; Pro activates only after verification, and imported backups cannot grant Pro. Sponsor links and the crypto payment gateway are honest placeholders — no invented wallet addresses, links, or checkout.
+- Credits: A.R.J is the only author/owner credit; project page https://github.com/ARJ-CODEX/travelforge added to the README, user guide, in-app guide, sidebar, and Data view, and as repository/homepage metadata in the Android and Windows packages.
+
+## 1.0.0
+
+- Initial release: installable Android app (Capacitor shell, APK workflow) and Windows app (secure Electron shell, NSIS installer and portable executable workflow) sharing one offline interface implementation.
+- Trips with destination-timezone countdown, day-grouped itinerary timeline with overlap conflict warnings, bookings with confirmation codes and nights, document metadata with passport/visa expiry warnings.
+- Expenses by currency and category with budget tracking using only user-entered exchange rates; unconverted currencies are reported, never estimated.
+- Packing checklists with six templates, quantities, essential flags, and progress.
+- Places with priorities and optional coordinates; pinned offline notes.
+- Search across all trip content; Upcoming / Active / Past / Archived filters.
+- JSON backup export/import with strict hostile-file validation, CSV exports with formula-injection protection, `.ics` calendar export with trip timezone, print summary.
+- Distinct route-rail menu and compass animation; Back/Close/Escape and Android/browser back; unsaved-change confirmation; keyboard access, visible focus, reduced-motion support.
+- Distinct flat 2D icon fusing a strapped suitcase, a compass-dial front clasp, a dotted route, and a red location pin in FORGE glossy black, shiny gold, and vivid glossy red (no white or off-white, transparent outside the black frame, maskable safe zone) in SVG, PNG 192/512, maskable 512, Apple touch 180, and multi-size ICO; labelled framing proof under circle/squircle/rounded-square masks at 160/96/64/48/32 px.
+- Complete user guide in GUIDE.md and inside the app; proprietary A.R.J license.
