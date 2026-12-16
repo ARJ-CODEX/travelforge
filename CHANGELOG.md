@@ -4,6 +4,22 @@ All notable changes to TravelForge are recorded here. TravelForge is an installa
 
 ## Unreleased
 
+
+- Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
+- Storage and overflow hardening: data changed in another tab is adopted
+  instead of being overwritten by a stale tab, and hide/pagehide only writes
+  when this tab actually changed something. Saved data that is valid JSON
+  with the wrong shape is preserved and reported like other unreadable data,
+  and is never overwritten if it cannot be preserved first. Destructive
+  actions abort when the undo snapshot cannot be kept; a failed backup
+  import rolls back to the previous data. Trip/item limits are enforced in
+  the forms instead of silently truncating on reload, import previews warn
+  about truncation, and oversized amounts are rejected instead of clamped.
+  CSV export keeps plain negative numbers numeric while formulas stay
+  neutralized. The offline cache tolerates missing binary icons, narrow
+  screens cannot overflow horizontally, and a CI workflow runs syntax,
+  manifest, and test checks.
+
 - Reliability and depth pass: import now previews every trip in the backup and keeps current data as a restorable undo snapshot before replacing anything; deleting a trip, item, or all data is undoable; a failed save (full storage) is reported honestly and never followed by a false success message; unreadable saved data is preserved on-device instead of silently discarded. Confirmation codes and document references are masked by default with per-item Reveal. Itinerary gains overnight items, tight-transfer (under 45 min) and outside-trip-dates warnings, and a Today / next-event view by destination clock. Calendar export converts destination wall times to UTC (DST-correct everywhere), includes bookings, and folds lines per RFC 5545. Expenses gain equal splitting with exact minor-unit rounding, per-payer totals, suggested settlements, and a downloadable expense report. Search now also covers note bodies and all nested text fields.
 
 - Usability pass for new users: first-launch welcome with three first steps and a clearly labeled sample trip; empty Dashboard/Trips/trip sections each show one primary action (with sample-trip, clear-search, and start-planning shortcuts where useful); trip creation requires only a title, with timezone/budget/travelers/notes under "More options"; required fields are marked with * in every form and forms state what is required; trip tabs show item counts; Back is hidden at the Dashboard root where it would be a dead control; phone menu button is labeled "Menu" and the drawer has a Close menu button; duplicate add buttons and empty totals/progress cards removed; "Export .ics" renamed to "Export calendar (.ics)"; Archive/Restore labels clarified; delete confirmations name the item; Guide gained a three-step summary and contents; sample-trip loading moved out of Settings into its own card.

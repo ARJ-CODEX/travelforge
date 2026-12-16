@@ -62,8 +62,8 @@ button{cursor:pointer}
 .route-art path{stroke-dasharray:7 7;animation:dash-move 2.6s linear infinite}
 .route-art .needle{transform-origin:300px 62px;animation:needle 3.2s var(--ease) infinite alternate}
 .eyebrow{text-transform:uppercase;letter-spacing:.18em;font-size:.75rem;color:var(--red-bright);font-weight:800}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:18px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));gap:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:14px;margin:18px 0}
 .card{background:linear-gradient(170deg,var(--panel-2),var(--panel));border:1px solid var(--line-soft);border-radius:var(--radius);padding:18px;box-shadow:0 10px 26px rgba(0,0,0,.35);animation:pop .3s var(--ease)}
 .card h3{margin:.1rem 0 .35rem;color:var(--gold-bright)}
 .card p{color:var(--ink-soft);margin:.3rem 0}
@@ -186,3 +186,10 @@ body.reduce-motion *,body.reduce-motion *::before,body.reduce-motion *::after{an
 .preview-list{margin:.4rem 0;padding-left:1.2rem;display:flex;flex-direction:column;gap:.35rem;color:var(--ink-soft);overflow-wrap:anywhere}
 .card p,.guide-section p,.welcome p,.hero p{overflow-wrap:anywhere}
 .stat-num{overflow-wrap:anywhere}
+
+/* Narrow screens and large fonts: long words and labels wrap inside their frames. */
+.card h3,.hero h2,.welcome h2,.item-row h4,.badge,.modal-head h2,.field label{overflow-wrap:anywhere}
+button{overflow-wrap:anywhere;max-width:100%}
+.item-row{flex-wrap:wrap}
+.toolbar>*{min-width:0}
+.select-box{max-width:100%}

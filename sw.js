@@ -1,15 +1,25 @@
 /* TravelForge offline cache by A.R.J. Cache-first for the app shell; no network data is fetched. */
 "use strict";
-var CACHE = "travelforge-v4";
+var CACHE = "travelforge-v5";
 var ASSETS = [
   "./", "./index.html", "./style.css", "./core.js", "./guide.js", "./app.js",
-  "./manifest.webmanifest", "./icon.svg", "./icon-192.png", "./icon-512.png",
+  "./manifest.webmanifest"
+];
+/* Icons are optional: one missing binary must not fail the whole offline
+   install (cache.addAll is all-or-nothing). */
+var OPTIONAL = [
+  "./icon.svg", "./icon-192.png", "./icon-512.png",
   "./icon-maskable-512.png", "./apple-touch-icon.png", "./favicon.ico"
 ];
 self.addEventListener("install", function (event) {
   event.waitUntil(
-    caches.open(CACHE).then(function (cache) { return cache.addAll(ASSETS); })
-      .then(function () { return self.skipWaiting(); })
+    caches.open(CACHE).then(function (cache) {
+      return cache.addAll(ASSETS).then(function () {
+        return Promise.allSettled(OPTIONAL.map(function (asset) {
+          return cache.add(asset);
+        }));
+      });
+    }).then(function () { return self.skipWaiting(); })
   );
 });
 self.addEventListener("activate", function (event) {

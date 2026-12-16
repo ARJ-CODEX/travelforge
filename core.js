@@ -650,7 +650,10 @@
   }
   function csvCell(v) {
     var s = String(v === null || v === undefined ? "" : v);
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; /* neutralize spreadsheet formula injection */
+    /* Neutralize spreadsheet formula injection (including behind leading
+       whitespace), but keep plain signed numbers as numbers. */
+    var plainNumber = /^ *[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(s);
+    if (!plainNumber && /^[\t\r ]*[=+\-@\t\r]/.test(s)) s = "'" + s;
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function expensesCsv(trip) {
@@ -733,8 +736,9 @@
       errors.push("End date must be on or after the start date.");
     }
     if (input.timezone && !isValidTimeZone(input.timezone)) errors.push("Timezone must be a valid IANA name, for example Europe/Paris.");
-    if (input.budgetAmount !== "" && input.budgetAmount !== undefined && !(Number(input.budgetAmount) >= 0)) {
-      errors.push("Budget must be zero or more.");
+    if (input.budgetAmount !== "" && input.budgetAmount !== undefined &&
+        !(Number(input.budgetAmount) >= 0 && Number(input.budgetAmount) <= LIMITS.amount)) {
+      errors.push("Budget must be between 0 and " + LIMITS.amount + ".");
     }
     return errors;
   }

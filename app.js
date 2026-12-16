@@ -18,6 +18,10 @@
   var TABS = ["Overview", "Itinerary", "Bookings", "Documents", "Expenses", "Packing", "Places", "Notes"];
   var REPO_URL = "https://github.com/ARJ-CODEX/travelforge";
 
+  var lastPersistedRaw = null;
+  var storageDirty = false;
+  var corruptBlocked = false;
+  var saveConflict = false;
   var state = loadState();
   var view = { name: "dashboard", tripId: null, tab: "Overview" };
   var tripQuery = "", tripFilter = "All";
@@ -25,45 +29,153 @@
   var countdownTimer = null;
   var historyDepth = 0;
 
+  function validStateShape(parsed) {
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+      Array.isArray(parsed.trips) &&
+      (parsed.settings === undefined ||
+        (parsed.settings && typeof parsed.settings === "object" && !Array.isArray(parsed.settings)));
+  }
+  function preserveCorrupt(raw) {
+    try { localStorage.setItem(CORRUPT_KEY, raw); return true; } catch (e) { /* retry below */ }
+    /* The unreadable primary data matters more than the undo snapshot:
+       free its space and try once more before giving up. */
+    try { localStorage.removeItem(UNDO_KEY); localStorage.setItem(CORRUPT_KEY, raw); return true; }
+    catch (e2) { return false; }
+  }
   function loadState() {
     var raw = null;
     try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { /* storage unavailable */ }
     if (raw) {
       try {
-        /* Local storage is the user's own device state; imported backups are not trusted. */
-        return Core.sanitizeState(JSON.parse(raw), true);
+        var parsed = JSON.parse(raw);
+        /* Valid JSON with the wrong shape is still unreadable data: it must
+           be preserved and reported, never silently replaced with empty. */
+        if (!validStateShape(parsed)) throw new Error("Saved data has an unexpected shape.");
+        var sanitized = Core.sanitizeState(parsed, true);
+        if (parsed.trips.length && !sanitized.trips.length) {
+          throw new Error("No readable trips in saved data.");
+        }
+        lastPersistedRaw = raw;
+        var overLimit = parsed.trips.length > Core.LIMITS.trips || parsed.trips.some(function (t) {
+          return t && ["itinerary", "bookings", "documents", "expenses", "packing", "places", "notesList"]
+            .some(function (k) { return Array.isArray(t[k]) && t[k].length > Core.LIMITS.itemsPerList; });
+        });
+        if (overLimit) {
+          preserveCorrupt(raw);
+          pendingNotice = "Saved data exceeded TravelForge limits, so only the first " +
+            Core.LIMITS.trips + " trips and " + Core.LIMITS.itemsPerList +
+            " items per list were loaded. The complete original was preserved on this device.";
+        }
+        return sanitized;
       } catch (e) {
         /* Never silently destroy unreadable data: keep the original bytes
-           under a separate key so they can be recovered or inspected. */
-        try { localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) { /* best effort */ }
-        pendingNotice = "Saved data could not be read, so TravelForge started fresh. " +
-          "The unreadable data was preserved on this device; export a backup of new data before continuing.";
+           under a separate key so they can be recovered or inspected. If
+           even that fails, block overwriting the original key entirely. */
+        var preserved = preserveCorrupt(raw);
+        corruptBlocked = !preserved;
+        pendingNotice = preserved
+          ? "Saved data could not be read, so TravelForge started fresh. " +
+            "The unreadable data was preserved on this device; export a backup of new data before continuing."
+          : "Saved data could not be read and could not be preserved (storage full). " +
+            "TravelForge will not overwrite it; export a backup, free device storage, then reload.";
+        lastPersistedRaw = raw;
+        var seededAfterCorrupt = Core.sampleState();
+        if (preserved) {
+          try {
+            var serializedSeed = JSON.stringify(seededAfterCorrupt);
+            localStorage.setItem(STORAGE_KEY, serializedSeed);
+            lastPersistedRaw = serializedSeed;
+          } catch (e3) {
+            pendingNotice += " Storage is also unavailable for new data.";
+          }
+        }
+        return seededAfterCorrupt;
       }
     }
     var seeded = Core.sampleState();
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded)); }
-    catch (e) { pendingNotice = "Storage is unavailable, so changes may not be saved on this device."; }
+    try {
+      var serialized = JSON.stringify(seeded);
+      localStorage.setItem(STORAGE_KEY, serialized);
+      lastPersistedRaw = serialized;
+    } catch (e) { pendingNotice = "Storage is unavailable, so changes may not be saved on this device."; }
     return seeded;
   }
-  function save() {
+  function adoptRemote(raw) {
+    if (raw === null || raw === undefined) {
+      state = Core.emptyState();
+      state.settings.seeded = true;
+      lastPersistedRaw = null;
+      storageDirty = false;
+      render();
+      return true;
+    }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      var parsed = JSON.parse(raw);
+      if (!validStateShape(parsed)) throw new Error("shape");
+      state = Core.sanitizeState(parsed, true);
+      lastPersistedRaw = raw;
+      storageDirty = false;
+      render();
+      return true;
+    } catch (e) {
+      preserveCorrupt(raw);
+      lastPersistedRaw = raw;
+      return false;
+    }
+  }
+  function save() {
+    saveConflict = false;
+    var serialized = JSON.stringify(state);
+    if (serialized === lastPersistedRaw) {
+      storageDirty = false;
+      saveFailed = false;
+      return true;
+    }
+    if (corruptBlocked) {
+      saveFailed = true;
+      storageDirty = true;
+      toast("This change was NOT saved: unreadable original data could not be preserved, " +
+        "so TravelForge will not overwrite it. Export a backup, free storage, then reload.", true);
+      return false;
+    }
+    /* Multi-tab safety: if another tab wrote since this tab loaded or last
+       saved, never clobber it with this tab's stale state. Load the latest
+       data instead and report honestly that this change was not applied. */
+    var stored;
+    try { stored = localStorage.getItem(STORAGE_KEY); } catch (e) { stored = undefined; }
+    if (stored !== undefined && stored !== lastPersistedRaw && stored !== serialized) {
+      saveConflict = true;
+      saveFailed = true;
+      adoptRemote(stored);
+      toast("TravelForge data changed in another tab. The latest data was loaded " +
+        "and this change was NOT saved, so nothing was overwritten. Please redo it if still needed.", true);
+      return false;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, serialized);
+      lastPersistedRaw = serialized;
+      storageDirty = false;
       saveFailed = false;
       return true;
     } catch (e) {
       saveFailed = true;
+      storageDirty = true;
       toast("Storage is full or unavailable \u2014 this change was NOT saved. Export a backup from Data & settings, then delete old trips.", true);
       return false;
     }
   }
   var saveTimer = null;
   function scheduleSave() {
+    storageDirty = true;
     if (saveTimer !== null) clearTimeout(saveTimer);
     saveTimer = setTimeout(function () { saveTimer = null; save(); }, 250);
   }
   function flushSave() {
+    /* Only write when this tab actually has an unsaved change. Flushing
+       unconditionally on hide/pagehide let a stale tab overwrite newer
+       data from another tab even when it changed nothing. */
     if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
-    save();
+    if (storageDirty) save();
   }
   /* One-level undo snapshot, taken before destructive actions (delete trip,
      delete item, delete all, restore/import). Stored separately so it
@@ -81,7 +193,7 @@
       var raw = localStorage.getItem(UNDO_KEY);
       if (!raw) return null;
       var parsed = JSON.parse(raw);
-      if (!parsed || !parsed.state) return null;
+      if (!parsed || !validStateShape(parsed.state)) return null;
       return { label: String(parsed.label || "previous data"), at: parsed.at || 0,
         state: Core.sanitizeState(parsed.state, true) };
     } catch (e) { return null; }
@@ -91,14 +203,30 @@
     if (!undo) { toast("Nothing to undo.", true); return; }
     var current = state;
     state = undo.state;
-    if (!save()) { state = current; render(); return; }
+    if (!save()) {
+      if (!saveConflict) { state = current; render(); }
+      return;
+    }
     try {
       localStorage.setItem(UNDO_KEY, JSON.stringify(
         { label: "data before undo", at: Date.now(), state: current }));
-    } catch (e) { /* undo swap is best effort */ }
+    } catch (e) {
+      toast("Restored, but the undo swap could not be kept (storage full).", true);
+      render();
+      return;
+    }
     render();
     toast("Restored: " + undo.label + ".");
   }
+  window.addEventListener("storage", function (event) {
+    if (event.key !== STORAGE_KEY || event.newValue === lastPersistedRaw) return;
+    /* A pending local edit is resolved by save()'s conflict check; adopting
+       here would silently discard it before it can be reported. */
+    if (storageDirty || saveTimer !== null) return;
+    if (adoptRemote(event.newValue)) {
+      toast("TravelForge data was updated in another tab; the latest data is shown.");
+    }
+  });
   function $(id) { return document.getElementById(id); }
   function h(tag, attrs, children) {
     var el = document.createElement(tag);
@@ -200,7 +328,7 @@
       var cap = window.Capacitor;
       if (cap && cap.Plugins && cap.Plugins.App && cap.Plugins.App.addListener) {
         cap.Plugins.App.addListener("backButton", function () { goBack(); });
-        cap.Plugins.App.addListener("pause", function () { save(); });
+        cap.Plugins.App.addListener("pause", function () { flushSave(); });
       }
     } catch (e) { /* not running in the Android shell */ }
   }
@@ -585,7 +713,10 @@
       button("Print summary", "secondary-button compact", function () { printTrip(trip); }),
       button("Delete trip", "danger-button compact", function () {
         confirmDialog("Delete this trip?", "“" + trip.title + "” and all of its itinerary, bookings, expenses, and notes will be deleted from this device. You can undo this from the message after deletion or in Data & settings.", "Delete trip", function () {
-          snapshotUndo("trip \u201C" + trip.title + "\u201D before deletion");
+          if (!snapshotUndo("trip \u201C" + trip.title + "\u201D before deletion")) {
+            toast("Could not keep an undo snapshot (storage full), so the trip was NOT deleted. Export a backup first.", true);
+            return;
+          }
           state.trips = state.trips.filter(function (t) { return t.id !== trip.id; });
           save(); toast("Trip deleted.", false, "Undo", restoreUndo);
           navigate({ name: "trips", tripId: null, tab: "Overview" }, true);
@@ -726,7 +857,10 @@
         var name = item.title || item.name || item.description || item.provider || "this item";
         confirmDialog("Delete \u201C" + name + "\u201D?",
           "\u201C" + name + "\u201D will be removed from the trip. You can undo this from the message after deletion.", "Delete", function () {
-          snapshotUndo("\u201C" + name + "\u201D before deletion");
+          if (!snapshotUndo("\u201C" + name + "\u201D before deletion")) {
+            toast("Could not keep an undo snapshot (storage full), so the item was NOT deleted. Export a backup first.", true);
+            return;
+          }
           trip[config.key] = trip[config.key].filter(function (x) { return x.id !== item.id; });
           trip.updatedAt = Date.now(); save(); render();
           toast("Item deleted.", false, "Undo", restoreUndo);
@@ -743,7 +877,14 @@
         splitAmong: Array.isArray(item.splitAmong) ? item.splitAmong.join(", ") : item.splitAmong
       }) : config.defaults(trip),
       submitLabel: item ? "Save changes" : "Add",
-      validate: config.validate,
+      validate: function (v) {
+        var errors = config.validate ? config.validate(v) : [];
+        if (!item && trip[config.key].length >= Core.LIMITS.itemsPerList) {
+          errors.push("This list already has the maximum of " + Core.LIMITS.itemsPerList +
+            " items. Delete old items before adding more, so nothing is silently lost on reload.");
+        }
+        return errors;
+      },
       onSubmit: function (values) {
         var seen = Object.create(null);
         state.trips.forEach(function (t) {
@@ -867,7 +1008,7 @@
         var e = required("Provider")(v.provider);
         if (v.startDate && v.endDate && Core.daysBetween(v.startDate, v.endDate) < 0) e.push("End date must be on or after start date.");
         if (v.link && !Core.safeUrl(v.link)) e.push("Link must be a valid https URL.");
-        if (v.cost !== "" && !(Number(v.cost) >= 0)) e.push("Cost must be zero or more.");
+        if (v.cost !== "" && !(Number(v.cost) >= 0 && Number(v.cost) <= Core.LIMITS.amount)) e.push("Cost must be between 0 and " + Core.LIMITS.amount + ".");
         return e;
       },
       fromValues: function (v) { v.cost = v.cost === "" ? 0 : Number(v.cost); return v; },
@@ -1004,7 +1145,7 @@
       defaults: function (t) { return { category: "Food", date: Core.todayInTimeZone(t.timezone), currency: t.budgetCurrency, amount: "" }; },
       validate: function (v) {
         var e = required("Description")(v.description);
-        if (!(Number(v.amount) >= 0) || v.amount === "") e.push("Amount must be zero or more.");
+        if (!(Number(v.amount) >= 0 && Number(v.amount) <= Core.LIMITS.amount) || v.amount === "") e.push("Amount must be between 0 and " + Core.LIMITS.amount + ".");
         if (!/^[A-Za-z]{3}$/.test(v.currency || "")) e.push("Currency must be a 3-letter code, for example EUR.");
         return e;
       },
@@ -1080,7 +1221,7 @@
       defaults: function () { return { category: "General", qty: 1 }; },
       validate: function (v) {
         var e = required("Item")(v.name);
-        if (!(Number(v.qty) >= 1)) e.push("Quantity must be at least 1.");
+        if (!(Number(v.qty) >= 1 && Number(v.qty) <= Core.LIMITS.qty)) e.push("Quantity must be between 1 and " + Core.LIMITS.qty + ".");
         return e;
       },
       fromValues: function (v) { v.qty = Number(v.qty); return v; },
@@ -1206,7 +1347,7 @@
       if (!m) { errors.push("Exchange rate “" + pair + "” must look like USD=0.92."); return; }
       var code = m[1].toUpperCase(), value = Number(m[2]);
       if (code === budgetCurrency) { errors.push("Do not add a rate for the budget currency itself."); return; }
-      if (!(value > 0)) { errors.push("Exchange rate for " + code + " must be greater than zero."); return; }
+      if (!(value > 0) || value > 1e6) { errors.push("Exchange rate for " + code + " must be greater than zero and at most 1000000."); return; }
       rates[code] = value;
     });
     return { rates: rates, errors: errors };
@@ -1244,6 +1385,10 @@
       ],
       validate: function (v) {
         var errors = Core.validateTripInput(v);
+        if (!trip && state.trips.length >= Core.LIMITS.trips) {
+          errors.push("TravelForge holds at most " + Core.LIMITS.trips +
+            " trips on this device. Export a backup and delete old trips before adding more, so nothing is silently lost on reload.");
+        }
         if (!/^[A-Za-z]{3}$/.test(v.budgetCurrency || "")) errors.push("Budget currency must be a 3-letter code, for example EUR.");
         return errors.concat(parseRates(v.rates, (v.budgetCurrency || "").toUpperCase()).errors);
       },
@@ -1280,6 +1425,10 @@
     });
   }
   function loadSample() {
+    if (state.trips.length >= Core.LIMITS.trips) {
+      toast("TravelForge already holds the maximum of " + Core.LIMITS.trips + " trips.", true);
+      return;
+    }
     var sample = Core.sampleState().trips[0];
     sample.id = Core.makeId("trip");
     state.trips.push(sample);
@@ -1458,6 +1607,14 @@
           list.appendChild(h("li", { text: "\u2026and " + (imported.trips.length - 20) + " more trip(s)." }));
         }
         body.appendChild(list);
+        var rawTripCount = 0;
+        try { rawTripCount = (JSON.parse(text).trips || []).length; } catch (e) { /* already validated */ }
+        if (rawTripCount > imported.trips.length) {
+          body.appendChild(h("p", { text: "Warning: this backup contains " + rawTripCount +
+            " trip(s), but TravelForge loads at most " + Core.LIMITS.trips +
+            " trips and " + Core.LIMITS.itemsPerList + " items per list. Only the first " +
+            imported.trips.length + " trip(s) will be imported." }));
+        }
         openModal({
           title: "Preview backup before replacing data",
           body: body,
@@ -1468,8 +1625,17 @@
                 toast("Could not keep an undo snapshot (storage full). Export a backup first, then import again.", true);
                 return;
               }
+              var previous = state;
               state = imported;
-              if (!save()) { restoreUndo(); return; }
+              if (!save()) {
+                if (!saveConflict) {
+                  state = previous;
+                  save();
+                  render();
+                  toast("Import was NOT saved (storage full). Your previous data was kept.", true);
+                }
+                return;
+              }
               render();
               toast("Backup imported: " + imported.trips.length + " trip(s).",
                 false, "Undo", restoreUndo);
@@ -1556,7 +1722,10 @@
       h("p", { text: "Removes every trip and setting from this device. Export a backup first if you may need the data again; one undo snapshot is also kept." }),
       button("Delete all data", "danger-button", function () {
         confirmDialog("Delete all TravelForge data?", "Every trip on this device will be deleted. An undo snapshot is kept in Data & settings.", "Delete everything", function () {
-          snapshotUndo("all data before deletion");
+          if (!snapshotUndo("all data before deletion")) {
+            toast("Could not keep an undo snapshot (storage full), so data was NOT deleted. Export a backup first.", true);
+            return;
+          }
           state = Core.emptyState();
           state.settings.seeded = true;
           save(); render(); toast("All data deleted.", false, "Undo", restoreUndo);

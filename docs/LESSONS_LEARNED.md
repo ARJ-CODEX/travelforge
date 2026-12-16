@@ -58,3 +58,10 @@ Decisions, bugs avoided, tests, and reusable patterns from building TravelForge 
 - Calendar export without a VTIMEZONE block is unreliable across clients: destination wall times are converted to UTC instants (DST-correct, overnight-aware), bookings are included, and lines fold per RFC 5545.
 - Expense splitting must respect each currency's minor unit (whole yen for JPY): remainder units are allocated deterministically so shares sum exactly; unconverted currencies keep separate settlements.
 - Heavy-volume rendering: cache Intl formatters, debounce persistence for rapid toggles (flushed on hide/pagehide), cap itinerary warnings, and search field-by-field with early exit instead of joining megabytes of text.
+
+## Contributor credit policy
+
+- Verified bug reporters may opt in to public credit by chosen display name and GitHub profile.
+- Never publish contributor credit without both verification and explicit consent; anonymous and pseudonymous reporting must remain available.
+- Keep private data, secrets, and sensitive security details out of public reports and contributor entries.
+- Credit is recognition only and does not change A.R.J ownership, copyright, licensing, payment, or decision authority.

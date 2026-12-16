@@ -392,7 +392,10 @@ test("pro entitlements: free is complete, key format validated, no fake activati
 
 test("service worker caches the shell and cleans old caches", () => {
   const sw = read("sw.js");
-  assert.match(sw, /travelforge-v4/);
+  assert.match(sw, /travelforge-v5/);
+  assert.match(sw, /allSettled/, "missing binary icons must not fail offline install");
+  assert.match(sw, /OPTIONAL/);
+  assert.ok(existsSync(root + ".github/workflows/ci.yml"), "CI workflow present");
   assert.match(sw, /caches\.delete/);
   assert.match(sw, /skipWaiting/);
 });
@@ -490,4 +493,39 @@ test("hostile import volume: deep junk, duplicates, oversized strings", () => {
   assert.ok(state.trips.length <= Core.LIMITS.trips);
   assert.ok(state.trips.every((t) => t.notesList.every((n) => n.body.length <= 20000)));
   assert.throws(() => Core.parseImport("{".repeat(100000)), /not valid JSON/);
+});
+
+test("CSV export keeps plain negative numbers numeric, escapes real formulas", () => {
+  const trip = tripWith({ expenses: [
+    { description: "-5", amount: 5, currency: "EUR", paidBy: "-2+2", notes: " =2+2" },
+    { description: "-5 lunch", amount: 5, currency: "EUR", paidBy: "Alex", notes: "" }
+  ] });
+  const csv = Core.expensesCsv(trip);
+  assert.match(csv, /,-5,5\.00,EUR,'-2\+2,,'=2\+2/);
+  assert.match(csv, /,'-5 lunch,/);
+});
+
+test("storage safety wiring: multi-tab, corrupt shape, dirty-only flush, undo abort", () => {
+  const app = read("app.js");
+  assert.match(app, /addEventListener\("storage"/, "cross-tab updates are adopted");
+  assert.match(app, /changed in another tab/, "stale tab cannot clobber newer data");
+  assert.match(app, /validStateShape/, "valid JSON with wrong shape is treated as corrupt");
+  assert.match(app, /corruptBlocked/, "unpreservable corrupt data is never overwritten");
+  assert.match(app, /if \(storageDirty\) save\(\);/, "hide/pagehide flush only writes real changes");
+  assert.match(app, /was NOT deleted/, "destructive actions abort when undo snapshot fails");
+  assert.match(app, /Import was NOT saved/, "failed import rolls back to previous data");
+  assert.match(app, /LIMITS\.trips/, "trip cap enforced before silent truncation");
+  assert.match(app, /LIMITS\.itemsPerList/, "item cap enforced before silent truncation");
+});
+
+test("numeric overflow inputs are rejected, not silently clamped", () => {
+  assert.ok(Core.validateTripInput({ title: "T", budgetAmount: "2000000000" })
+    .some((e) => /Budget must be between/.test(e)));
+  assert.deepEqual(Core.validateTripInput({ title: "T", budgetAmount: "100" }), []);
+});
+
+test("narrow-screen grids cannot force horizontal overflow", () => {
+  const css = read("style.css");
+  assert.match(css, /minmax\(min\(280px,100%\),1fr\)/);
+  assert.match(css, /minmax\(min\(170px,100%\),1fr\)/);
 });

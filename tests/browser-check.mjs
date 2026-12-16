@@ -453,8 +453,9 @@ try {
 
   // Empty-state workflow: no trips at all, then load the sample.
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
-  /* Mutate live state so the pagehide save persists the empty state. */
-  await evaluate("(() => { const s = window.__travelforge.getState(); s.trips.length = 0; s.settings.seeded = true; })()");
+  /* Seed an empty state in storage; pagehide must not overwrite storage
+     when this tab made no change (multi-tab safety). */
+  await evaluate("(() => { const s = JSON.parse(localStorage.getItem('travelforge.v1')); s.trips = []; s.settings.seeded = true; localStorage.setItem('travelforge.v1', JSON.stringify(s)); })()");
   await send("Page.navigate", { url: base });
   await sleep(1000);
   check("empty dashboard: one primary action, no zero stats", await evaluate(
@@ -479,7 +480,7 @@ try {
     return keys.join(',') + ' app:' + hasApp + ' icon:' + hasIcon;
   })()`);
   console.log("service worker " + swState);
-  check("service worker caches shell and icons", String(swState).includes("travelforge-v4") &&
+  check("service worker caches shell and icons", String(swState).includes("travelforge-v5") &&
     String(swState).includes("app:true") && String(swState).includes("icon:true"));
   await send("Network.emulateNetworkConditions",
     { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
