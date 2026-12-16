@@ -4,6 +4,8 @@ All notable changes to TravelForge are recorded here. TravelForge is an installa
 
 ## Unreleased
 
+- Added a prominent Download section near the top of the README and guide with the current development version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
+
 
 - Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
 - Storage and overflow hardening: data changed in another tab is adopted

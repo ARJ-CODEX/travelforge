@@ -480,7 +480,7 @@ try {
     return keys.join(',') + ' app:' + hasApp + ' icon:' + hasIcon;
   })()`);
   console.log("service worker " + swState);
-  check("service worker caches shell and icons", String(swState).includes("travelforge-v5") &&
+  check("service worker caches shell and icons", String(swState).includes("travelforge-v6") &&
     String(swState).includes("app:true") && String(swState).includes("icon:true"));
   await send("Network.emulateNetworkConditions",
     { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });

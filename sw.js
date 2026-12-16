@@ -1,6 +1,6 @@
 /* TravelForge offline cache by A.R.J. Cache-first for the app shell; no network data is fetched. */
 "use strict";
-var CACHE = "travelforge-v5";
+var CACHE = "travelforge-v6";
 var ASSETS = [
   "./", "./index.html", "./style.css", "./core.js", "./guide.js", "./app.js",
   "./manifest.webmanifest"

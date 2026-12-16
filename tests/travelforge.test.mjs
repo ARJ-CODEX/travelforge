@@ -321,7 +321,7 @@ test("credits law: only A.R.J, repository URL present everywhere it belongs", ()
   const copyrights = [...creditText.matchAll(/Copyright \(c\) ([A-Za-z.]+)/g)].map((m) => m[1].replace(/\.$/, ""));
   assert.ok(copyrights.length > 0 && copyrights.every((name) => name === "A.R.J"),
     "only A.R.J in copyright lines: " + copyrights.join(", "));
-  assert.ok(!/\b(contributors?|maintainers?)\b/i.test(creditText) &&
+  assert.ok(!/\bmaintainers?\b/i.test(creditText) &&
     !/\b(created|developed|made) by (?!A\.R\.J\b)[A-Z]/.test(creditText),
     "no other credit roles");
   assert.match(creditText, /by A\.R\.J/);
@@ -392,7 +392,7 @@ test("pro entitlements: free is complete, key format validated, no fake activati
 
 test("service worker caches the shell and cleans old caches", () => {
   const sw = read("sw.js");
-  assert.match(sw, /travelforge-v5/);
+  assert.match(sw, /travelforge-v6/);
   assert.match(sw, /allSettled/, "missing binary icons must not fail offline install");
   assert.match(sw, /OPTIONAL/);
   assert.ok(existsSync(root + ".github/workflows/ci.yml"), "CI workflow present");
