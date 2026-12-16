@@ -50,3 +50,11 @@ Decisions, bugs avoided, tests, and reusable patterns from building TravelForge 
 - Modal forms with dirty tracking and a discard confirmation, shared across all CRUD.
 - Shell templates: Capacitor Android with https scheme and back-button listener; Electron with sandbox, context isolation, single instance, navigation lock, NSIS + portable.
 - Record research before building, and lessons after; verify competitor paywalled features that can be free locally.
+
+## Reliability/stress pass (MiniMax hypotheses verified against code)
+
+- A backup the app itself exported could exceed its own import size limit at maximum volume: exports are now compact JSON and the import cap is 64 MB. Local storage quotas still bound real data far below the structural caps, so failed saves are reported honestly and never followed by a false success toast.
+- Restore/delete safety: import previews every trip and keeps current data as a restorable undo snapshot before replacing anything; trip/item/all-data deletion is undoable; unreadable saved data is preserved under a separate key instead of silently reseeded.
+- Calendar export without a VTIMEZONE block is unreliable across clients: destination wall times are converted to UTC instants (DST-correct, overnight-aware), bookings are included, and lines fold per RFC 5545.
+- Expense splitting must respect each currency's minor unit (whole yen for JPY): remainder units are allocated deterministically so shares sum exactly; unconverted currencies keep separate settlements.
+- Heavy-volume rendering: cache Intl formatters, debounce persistence for rapid toggles (flushed on hide/pagehide), cap itinerary warnings, and search field-by-field with early exit instead of joining megabytes of text.

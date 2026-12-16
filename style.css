@@ -181,3 +181,8 @@ body.reduce-motion *,body.reduce-motion *::before,body.reduce-motion *::after{an
   .print-area h1,.print-area h2{color:#d4af37}
   .print-area table{color:#f3e5bd}
 }
+.toast{display:flex;gap:12px;align-items:center;justify-content:space-between;overflow-wrap:anywhere}
+.toast-action{flex:0 0 auto;border-color:var(--gold);color:var(--gold-bright);font-weight:800}
+.preview-list{margin:.4rem 0;padding-left:1.2rem;display:flex;flex-direction:column;gap:.35rem;color:var(--ink-soft);overflow-wrap:anywhere}
+.card p,.guide-section p,.welcome p,.hero p{overflow-wrap:anywhere}
+.stat-num{overflow-wrap:anywhere}

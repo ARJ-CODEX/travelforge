@@ -1,6 +1,6 @@
 /* TravelForge offline cache by A.R.J. Cache-first for the app shell; no network data is fetched. */
 "use strict";
-var CACHE = "travelforge-v3";
+var CACHE = "travelforge-v4";
 var ASSETS = [
   "./", "./index.html", "./style.css", "./core.js", "./guide.js", "./app.js",
   "./manifest.webmanifest", "./icon.svg", "./icon-192.png", "./icon-512.png",
@@ -29,10 +29,17 @@ self.addEventListener("fetch", function (event) {
       var network = fetch(event.request).then(function (response) {
         if (response && response.ok) {
           var copy = response.clone();
-          caches.open(CACHE).then(function (cache) { cache.put(event.request, copy); });
+          caches.open(CACHE).then(function (cache) { return cache.put(event.request, copy); })
+            .catch(function () { /* cache write is best effort */ });
         }
         return response;
-      }).catch(function () { return cached || caches.match("./index.html"); });
+      }).catch(function () {
+        /* Only page navigations fall back to the app shell; a missing asset
+           must fail honestly instead of returning HTML in its place. */
+        if (cached) return cached;
+        if (event.request.mode === "navigate") return caches.match("./index.html");
+        return Response.error();
+      });
       return cached || network;
     })
   );

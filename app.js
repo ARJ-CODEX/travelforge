@@ -3,6 +3,11 @@
   "use strict";
   var Core = window.TravelForgeCore;
   var STORAGE_KEY = "travelforge.v1";
+  var UNDO_KEY = "travelforge.v1.undo";
+  var CORRUPT_KEY = "travelforge.v1.corrupt-backup";
+  var saveFailed = false;
+  var pendingNotice = "";
+  var revealedSecrets = {};
   var NAV = [
     { name: "dashboard", label: "Dashboard", subtitle: "Your journeys at a glance" },
     { name: "trips", label: "Trips", subtitle: "Plan and open your trips" },
@@ -21,23 +26,78 @@
   var historyDepth = 0;
 
   function loadState() {
-    try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      /* Local storage is the user's own device state; imported backups are not trusted. */
-      if (raw) return Core.sanitizeState(JSON.parse(raw), true);
-    } catch (e) { /* corrupted storage falls through to a clean sample state */ }
+    var raw = null;
+    try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { /* storage unavailable */ }
+    if (raw) {
+      try {
+        /* Local storage is the user's own device state; imported backups are not trusted. */
+        return Core.sanitizeState(JSON.parse(raw), true);
+      } catch (e) {
+        /* Never silently destroy unreadable data: keep the original bytes
+           under a separate key so they can be recovered or inspected. */
+        try { localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) { /* best effort */ }
+        pendingNotice = "Saved data could not be read, so TravelForge started fresh. " +
+          "The unreadable data was preserved on this device; export a backup of new data before continuing.";
+      }
+    }
     var seeded = Core.sampleState();
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded)); } catch (e) { /* storage unavailable */ }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded)); }
+    catch (e) { pendingNotice = "Storage is unavailable, so changes may not be saved on this device."; }
     return seeded;
   }
   function save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      saveFailed = false;
       return true;
     } catch (e) {
-      toast("Storage is full or unavailable. Export a backup from Data & settings, then delete old trips.", true);
+      saveFailed = true;
+      toast("Storage is full or unavailable \u2014 this change was NOT saved. Export a backup from Data & settings, then delete old trips.", true);
       return false;
     }
+  }
+  var saveTimer = null;
+  function scheduleSave() {
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () { saveTimer = null; save(); }, 250);
+  }
+  function flushSave() {
+    if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
+    save();
+  }
+  /* One-level undo snapshot, taken before destructive actions (delete trip,
+     delete item, delete all, restore/import). Stored separately so it
+     survives a reload; restoring it swaps the snapshot with current data,
+     so the undo itself can be undone. */
+  function snapshotUndo(label) {
+    try {
+      localStorage.setItem(UNDO_KEY, JSON.stringify(
+        { label: label, at: Date.now(), state: state }));
+      return true;
+    } catch (e) { return false; }
+  }
+  function readUndo() {
+    try {
+      var raw = localStorage.getItem(UNDO_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !parsed.state) return null;
+      return { label: String(parsed.label || "previous data"), at: parsed.at || 0,
+        state: Core.sanitizeState(parsed.state, true) };
+    } catch (e) { return null; }
+  }
+  function restoreUndo() {
+    var undo = readUndo();
+    if (!undo) { toast("Nothing to undo.", true); return; }
+    var current = state;
+    state = undo.state;
+    if (!save()) { state = current; render(); return; }
+    try {
+      localStorage.setItem(UNDO_KEY, JSON.stringify(
+        { label: "data before undo", at: Date.now(), state: current }));
+    } catch (e) { /* undo swap is best effort */ }
+    render();
+    toast("Restored: " + undo.label + ".");
   }
   function $(id) { return document.getElementById(id); }
   function h(tag, attrs, children) {
@@ -57,12 +117,34 @@
   function button(label, cls, onClick) {
     return h("button", { type: "button", class: cls || "secondary-button", onclick: onClick }, [label]);
   }
-  function toast(message, isError) {
+  function toast(message, isError, actionLabel, actionFn) {
+    /* A failed save already showed an error; never follow it with a false
+       success message for the same change. */
+    if (!isError && saveFailed) { saveFailed = false; return; }
     var root = $("toast-root");
     while (root.children.length >= 3) root.firstChild.remove();
     var t = h("div", { class: "toast" + (isError ? " error" : ""), role: "status" }, [message]);
+    if (actionLabel && actionFn) {
+      t.appendChild(h("button", { type: "button", class: "small-button toast-action",
+        onclick: function () { t.remove(); actionFn(); } }, [actionLabel]));
+    }
     root.appendChild(t);
-    setTimeout(function () { t.remove(); }, 4600);
+    setTimeout(function () { t.remove(); }, actionLabel ? 10000 : 4600);
+  }
+  /* Confirmation codes and document references are masked by default so a
+     glance at the screen (or a screenshot) does not expose them. Reveal is
+     per item and lasts only for this session. */
+  function secretText(id, value) {
+    if (!value) return "";
+    return revealedSecrets[id] ? value : Core.maskSecret(value);
+  }
+  function revealButton(id) {
+    return h("button", { type: "button", class: "small-button",
+      "aria-label": revealedSecrets[id] ? "Hide code" : "Reveal code",
+      onclick: function () {
+        if (revealedSecrets[id]) delete revealedSecrets[id]; else revealedSecrets[id] = true;
+        render();
+      } }, [revealedSecrets[id] ? "Hide" : "Reveal"]);
   }
   function tripById(id) { return state.trips.find(function (t) { return t.id === id; }) || null; }
   function fmtDate(d) {
@@ -408,6 +490,18 @@
     });
     main.appendChild(stats);
 
+    if (next) {
+      var tnNext = Core.todayAndNext(next);
+      if (tnNext.nextItem) {
+        var ev = tnNext.nextItem;
+        main.appendChild(h("div", { class: "card" }, [
+          h("h3", { text: ev.date === tnNext.today ? "Today / next event" : "Next event" }),
+          h("p", { text: ev.title + " \u00B7 " + fmtDate(ev.date) +
+            (ev.time ? " " + ev.time : "") + (ev.location ? " \u00B7 " + ev.location : "") +
+            " (" + next.title + ", " + next.timezone + ")" })
+        ]));
+      }
+    }
     main.appendChild(h("h2", { text: "Coming up" }));
     var list = (active.concat(upcoming)).slice(0, 6);
     if (!list.length) {
@@ -490,9 +584,10 @@
       }),
       button("Print summary", "secondary-button compact", function () { printTrip(trip); }),
       button("Delete trip", "danger-button compact", function () {
-        confirmDialog("Delete this trip?", "“" + trip.title + "” and all of its itinerary, bookings, expenses, and notes will be deleted from this device. This cannot be undone.", "Delete trip", function () {
+        confirmDialog("Delete this trip?", "“" + trip.title + "” and all of its itinerary, bookings, expenses, and notes will be deleted from this device. You can undo this from the message after deletion or in Data & settings.", "Delete trip", function () {
+          snapshotUndo("trip \u201C" + trip.title + "\u201D before deletion");
           state.trips = state.trips.filter(function (t) { return t.id !== trip.id; });
-          save(); toast("Trip deleted.");
+          save(); toast("Trip deleted.", false, "Undo", restoreUndo);
           navigate({ name: "trips", tripId: null, tab: "Overview" }, true);
         });
       })
@@ -525,13 +620,11 @@
   function renderOverview(main, trip) {
     var summary = Core.expenseSummary(trip);
     var pack = Core.packingProgress(trip);
-    var conflicts = Core.itineraryConflicts(trip);
     var warnings = Core.documentWarnings(trip);
-    if (conflicts.length) {
-      main.appendChild(h("div", { class: "notice", role: "alert", text: "Itinerary conflict: " + conflicts.map(function (c) {
-        return "“" + c.a + "” overlaps “" + c.b + "” on " + fmtDate(c.date);
-      }).join("; ") + "." }));
-    }
+    Core.itineraryWarnings(trip).forEach(function (w) {
+      main.appendChild(h("div", { class: "notice", role: "alert",
+        text: w.message + (w.date ? " (" + fmtDate(w.date) + ")." : ".") }));
+    });
     warnings.forEach(function (w) { main.appendChild(h("div", { class: "notice", role: "alert", text: w.message })); });
     if (pack.essentialMissing) {
       main.appendChild(h("div", { class: "notice", text: pack.essentialMissing + " essential packing item(s) are not packed yet." }));
@@ -579,11 +672,25 @@
       main.appendChild(card);
     }
     if (trip.notes) main.appendChild(h("div", { class: "card" }, [h("h3", { text: "Trip notes" }), h("p", { text: trip.notes })]));
-    var nextItems = Core.sortedItinerary(trip).filter(function (i) { return !i.done; }).slice(0, 5);
+    var tn = Core.todayAndNext(trip);
+    if (tn.todayItems.length) {
+      main.appendChild(h("h2", { text: "Today at the destination (" + fmtDate(tn.today) + ")" }));
+      tn.todayItems.forEach(function (item) {
+        main.appendChild(h("div", { class: "item-row" + (item.done ? " done" : "") },
+          [h("div", { class: "grow" }, [
+            h("h4", { text: item.title }),
+            h("p", { text: [item.time ? item.time + (item.endTime ? "–" + item.endTime : "") : "All day",
+              item.location].filter(Boolean).join(" · ") })
+          ])]));
+      });
+    }
+    var nextItems = tn.next;
     main.appendChild(h("h2", { text: "Next on the route" }));
     if (!nextItems.length) {
-      main.appendChild(emptyState("No itinerary items yet",
-        "Add flights, sights, meals, and activities to build the day-by-day route.",
+      main.appendChild(emptyState(trip.itinerary.length ? "Nothing upcoming" : "No itinerary items yet",
+        trip.itinerary.length
+          ? "Every itinerary item is in the past or marked done. Add more items to keep planning."
+          : "Add flights, sights, meals, and activities to build the day-by-day route.",
         "Go to Itinerary", function () { navigate({ name: "trip", tripId: trip.id, tab: "Itinerary" }); }));
     }
     nextItems.forEach(function (item) {
@@ -618,9 +725,11 @@
       h("button", { type: "button", class: "small-button danger", onclick: function () {
         var name = item.title || item.name || item.description || item.provider || "this item";
         confirmDialog("Delete \u201C" + name + "\u201D?",
-          "\u201C" + name + "\u201D will be removed from the trip. This cannot be undone.", "Delete", function () {
+          "\u201C" + name + "\u201D will be removed from the trip. You can undo this from the message after deletion.", "Delete", function () {
+          snapshotUndo("\u201C" + name + "\u201D before deletion");
           trip[config.key] = trip[config.key].filter(function (x) { return x.id !== item.id; });
-          trip.updatedAt = Date.now(); save(); render(); toast("Item deleted.");
+          trip.updatedAt = Date.now(); save(); render();
+          toast("Item deleted.", false, "Undo", restoreUndo);
         });
       } }, ["Delete"])
     ]);
@@ -630,7 +739,9 @@
       title: (item ? "Edit " : "Add ") + config.singular,
       intro: item ? null : config.intro,
       fields: config.fields,
-      values: item || config.defaults(trip),
+      values: item ? Object.assign({}, item, {
+        splitAmong: Array.isArray(item.splitAmong) ? item.splitAmong.join(", ") : item.splitAmong
+      }) : config.defaults(trip),
       submitLabel: item ? "Save changes" : "Add",
       validate: config.validate,
       onSubmit: function (values) {
@@ -672,7 +783,7 @@
         { name: "type", label: "Type", type: "select", options: Core.ITINERARY_TYPES },
         { name: "date", label: "Date", type: "date" },
         { name: "time", label: "Start time", type: "time" },
-        { name: "endTime", label: "End time", type: "time" },
+        { name: "endTime", label: "End time", type: "time", hint: "An end time at or before the start time means the item runs overnight into the next day (for example a red-eye flight)." },
         { name: "location", label: "Location", maxlength: 160 },
         { name: "notes", label: "Notes", type: "textarea" },
         { name: "done", label: "Done", type: "checkbox" }
@@ -681,7 +792,7 @@
       validate: function (v) {
         var e = required("Title")(v.title);
         if (v.date && !Core.isValidDate(v.date)) e.push("Date is not a real calendar date.");
-        if (v.time && v.endTime && v.endTime <= v.time) e.push("End time must be after start time.");
+        if (v.endTime && !v.time) e.push("Add a start time, or clear the end time.");
         return e;
       },
       fromValues: function (v) { return v; },
@@ -699,12 +810,10 @@
       ]);
       main.appendChild(toolbar);
     }
-    var conflicts = Core.itineraryConflicts(trip);
-    if (conflicts.length) {
-      main.appendChild(h("div", { class: "notice", role: "alert", text: "Overlapping items: " + conflicts.map(function (c) {
-        return "“" + c.a + "” / “" + c.b + "” (" + fmtDate(c.date) + ")";
-      }).join("; ") }));
-    }
+    Core.itineraryWarnings(trip).forEach(function (w) {
+      main.appendChild(h("div", { class: "notice", role: "alert",
+        text: w.message + (w.date ? " (" + fmtDate(w.date) + ")." : ".") }));
+    });
     if (!trip.itinerary.length) {
       main.appendChild(emptyState(config.emptyTitle, config.emptyMessage, config.addLabel, function () { openItemForm(trip, config, null); }));
       return;
@@ -716,14 +825,15 @@
         var check = h("input", { type: "checkbox", "aria-label": "Mark done: " + item.title });
         check.checked = item.done;
         check.addEventListener("change", function () {
-          item.done = check.checked; trip.updatedAt = Date.now(); save();
+          item.done = check.checked; trip.updatedAt = Date.now(); scheduleSave();
           renderKeepingFocus("Mark done: " + item.title);
         });
         timeline.appendChild(h("div", { class: "item-row" + (item.done ? " done" : "") }, [
           h("label", { class: "check-line" }, [check]),
           h("div", { class: "grow" }, [
             h("h4", { text: item.title }),
-            h("p", { text: [item.type, item.time ? item.time + (item.endTime ? "–" + item.endTime : "") : "", item.location].filter(Boolean).join(" · ") }),
+            h("p", { text: [item.type, item.time ? item.time + (item.endTime ? "–" + item.endTime +
+              (item.endTime <= item.time ? " (+1 day)" : "") : "") : "", item.location].filter(Boolean).join(" · ") }),
             item.notes ? h("p", { text: item.notes }) : null
           ]),
           rowActions(trip, config, item)
@@ -766,7 +876,7 @@
         var nights = Core.bookingNights(item);
         var grow = h("div", { class: "grow" }, [
           h("h4", { text: item.provider }),
-          h("p", { text: [item.type, item.confirmation ? "Confirmation " + item.confirmation : "",
+          h("p", { text: [item.type, item.confirmation ? "Confirmation " + secretText(item.id, item.confirmation) : "",
             item.startDate ? fmtDate(item.startDate) + (item.startTime ? " " + item.startTime : "") : "",
             item.endDate ? "→ " + fmtDate(item.endDate) + (item.endTime ? " " + item.endTime : "") : "",
             nights !== null && nights > 0 ? nights + (nights === 1 ? " night" : " nights") : ""].filter(Boolean).join(" · ") }),
@@ -774,6 +884,7 @@
           item.cost > 0 ? h("p", { text: "Cost: " + Core.formatMoney(item.cost, item.currency) }) : null,
           item.notes ? h("p", { text: item.notes }) : null
         ]);
+        if (item.confirmation) grow.appendChild(revealButton(item.id));
         if (item.link) {
           grow.appendChild(h("p", {}, [h("a", { href: item.link, target: "_blank", rel: "noopener noreferrer", text: "Open booking link" })]));
         }
@@ -807,10 +918,11 @@
         return h("div", { class: "item-row" }, [
           h("div", { class: "grow" }, [
             h("h4", { text: item.name }),
-            h("p", { text: [item.type, item.reference, item.expiry ? "Expires " + fmtDate(item.expiry) : "No expiry recorded",
+            h("p", { text: [item.type, item.reference ? "Reference " + secretText(item.id, item.reference) : "", item.expiry ? "Expires " + fmtDate(item.expiry) : "No expiry recorded",
               item.fileName ? item.fileName + (item.fileSize ? " (" + Math.round(item.fileSize / 1024) + " KB)" : "") : ""].filter(Boolean).join(" · ") }),
             warn ? h("p", { class: "countdown", text: "Check validity for this trip." }) : null,
-            item.notes ? h("p", { text: item.notes }) : null
+            item.notes ? h("p", { text: item.notes }) : null,
+            item.reference ? revealButton(item.id) : null
           ]),
           rowActions(t, config, item)
         ]);
@@ -849,6 +961,32 @@
       card.appendChild(table);
     }
     if (trip.expenses.length) main.appendChild(card);
+    var split = Core.expenseSplit(trip);
+    if (trip.expenses.length && split.hasSplit) {
+      var splitCard = h("div", { class: "card" }, [
+        h("h3", { text: "Split and settlements" }),
+        h("p", { text: "Equal split among travelers (or the people named on each expense). " +
+          "Positive balance = should receive. Converted with your exchange rates only." })
+      ]);
+      split.balances.forEach(function (b) {
+        splitCard.appendChild(h("p", { text: b.name + ": " + Core.formatMoney(b.balance, split.currency) }));
+      });
+      if (split.settlements.length) {
+        split.settlements.forEach(function (m) {
+          splitCard.appendChild(h("p", { text: m.from + " pays " + m.to + " " +
+            Core.formatMoney(m.amount, split.currency) }));
+        });
+      } else {
+        splitCard.appendChild(h("p", { text: "Everyone is settled in " + split.currency + "." }));
+      }
+      split.foreign.forEach(function (f) {
+        splitCard.appendChild(h("p", { text: "In " + f.currency + " (not converted): " +
+          f.settlements.map(function (m) {
+            return m.from + " pays " + m.to + " " + Core.formatMoney(m.amount, f.currency);
+          }).join("; ") }));
+      });
+      main.appendChild(splitCard);
+    }
     var config = {
       key: "expenses", singular: "expense", prefix: "ex", addLabel: "Add expense",
       emptyTitle: "No expenses yet", emptyMessage: "Record spending by category and currency to track the budget.",
@@ -859,7 +997,8 @@
         { name: "date", label: "Date", type: "date" },
         { name: "amount", label: "Amount", type: "number", min: "0", step: "0.01", inputmode: "decimal", required: true, placeholder: "0.00" },
         { name: "currency", label: "Currency (3-letter code)", maxlength: 3, required: true, placeholder: "EUR", hint: "For example EUR, USD, or GBP." },
-        { name: "paidBy", label: "Paid by", maxlength: 60 },
+        { name: "paidBy", label: "Paid by", maxlength: 60, hint: "Name of the traveler who paid; used for split settlements." },
+        { name: "splitAmong", label: "Split among (comma separated)", maxlength: 500, hint: "Leave empty to split equally among all travelers." },
         { name: "notes", label: "Notes", maxlength: 500 }
       ],
       defaults: function (t) { return { category: "Food", date: Core.todayInTimeZone(t.timezone), currency: t.budgetCurrency, amount: "" }; },
@@ -869,13 +1008,18 @@
         if (!/^[A-Za-z]{3}$/.test(v.currency || "")) e.push("Currency must be a 3-letter code, for example EUR.");
         return e;
       },
-      fromValues: function (v) { v.amount = Number(v.amount); v.currency = v.currency.toUpperCase(); return v; },
+      fromValues: function (v) {
+        v.amount = Number(v.amount); v.currency = v.currency.toUpperCase();
+        v.splitAmong = String(v.splitAmong || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+        return v;
+      },
       items: function (t) { return t.expenses.slice().sort(function (a, b) { return b.date.localeCompare(a.date); }); },
       row: function (t, item) {
         return h("div", { class: "item-row" }, [
           h("div", { class: "grow" }, [
             h("h4", { text: item.description + " — " + Core.formatMoney(item.amount, item.currency) }),
-            h("p", { text: [item.category, item.date ? fmtDate(item.date) : "", item.paidBy ? "Paid by " + item.paidBy : "", item.notes].filter(Boolean).join(" · ") })
+            h("p", { text: [item.category, item.date ? fmtDate(item.date) : "", item.paidBy ? "Paid by " + item.paidBy : "",
+              item.splitAmong && item.splitAmong.length ? "Split: " + item.splitAmong.join(", ") : "", item.notes].filter(Boolean).join(" · ") })
           ]),
           rowActions(t, config, item)
         ]);
@@ -884,6 +1028,10 @@
         toolbar.insertBefore(button("Export CSV", "secondary-button compact", function () {
           download("travelforge-expenses.csv", Core.expensesCsv(trip), "text/csv");
           toast("Expenses exported as CSV.");
+        }), toolbar.firstChild);
+        toolbar.insertBefore(button("Expense report", "secondary-button compact", function () {
+          download("travelforge-expense-report.txt", Core.expenseReportText(trip), "text/plain");
+          toast("Expense report exported.");
         }), toolbar.firstChild);
       }
     };
@@ -945,7 +1093,7 @@
         var check = h("input", { type: "checkbox", "aria-label": "Packed: " + item.name });
         check.checked = item.packed;
         check.addEventListener("change", function () {
-          item.packed = check.checked; t.updatedAt = Date.now(); save();
+          item.packed = check.checked; t.updatedAt = Date.now(); scheduleSave();
           renderKeepingFocus("Packed: " + item.name);
         });
         return h("div", { class: "item-row" + (item.packed ? " done" : "") }, [
@@ -998,7 +1146,7 @@
         var check = h("input", { type: "checkbox", "aria-label": "Visited: " + item.name });
         check.checked = item.visited;
         check.addEventListener("change", function () {
-          item.visited = check.checked; t.updatedAt = Date.now(); save();
+          item.visited = check.checked; t.updatedAt = Date.now(); scheduleSave();
           renderKeepingFocus("Visited: " + item.name);
         });
         return h("div", { class: "item-row" + (item.visited ? " done" : "") }, [
@@ -1280,7 +1428,7 @@
     setTitle("Data & settings", "Backup, export, print, and settings");
     var backup = h("div", { class: "card" }, [
       h("h3", { text: "Backup and restore" }),
-      h("p", { text: "Export a full JSON backup of every trip. Importing a backup replaces current data after confirmation; the file is validated strictly and hostile entries are rejected or cleaned." })
+      h("p", { text: "Export a full JSON backup of every trip. Importing shows a preview first and keeps your current data as an undo snapshot before replacing anything; the file is validated strictly and hostile entries are rejected or cleaned." })
     ]);
     var fileInput = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Choose a TravelForge backup file" });
     fileInput.style.display = "none";
@@ -1288,18 +1436,46 @@
       var file = fileInput.files && fileInput.files[0];
       fileInput.value = "";
       if (!file) return;
-      if (file.size > 20 * 1024 * 1024) { toast("Backup file is larger than 20 MB.", true); return; }
+      if (file.size > 64 * 1024 * 1024) { toast("Backup file is larger than 64 MB.", true); return; }
       file.text().then(function (text) {
         var imported;
         try { imported = Core.parseImport(text); }
         catch (e) { toast(e.message, true); return; }
-        confirmDialog("Replace all data?",
-          "Import " + imported.trips.length + " trip(s) from this backup? Current trips on this device will be replaced. Export a backup first if you need them.",
-          "Import and replace", function () {
-            state = imported;
-            save(); render();
-            toast("Backup imported: " + imported.trips.length + " trip(s).");
-          });
+        var body = h("div");
+        body.appendChild(h("p", { text: "This backup contains " + imported.trips.length +
+          " trip(s). Importing replaces the " + state.trips.length +
+          " trip(s) currently on this device. Your current data is kept as an undo snapshot first, " +
+          "so you can restore it from Data & settings if this was a mistake." }));
+        var list = h("ul", { class: "preview-list" });
+        Core.importPreview(imported).slice(0, 20).forEach(function (t) {
+          list.appendChild(h("li", { text: t.title +
+            (t.destination ? " \u00B7 " + t.destination : "") +
+            (t.startDate ? " \u00B7 " + t.startDate + " to " + (t.endDate || "?") : "") +
+            " \u00B7 " + t.counts.itinerary + " itinerary, " + t.counts.bookings +
+            " bookings, " + t.counts.expenses + " expenses, " + t.counts.packing + " packing" }));
+        });
+        if (imported.trips.length > 20) {
+          list.appendChild(h("li", { text: "\u2026and " + (imported.trips.length - 20) + " more trip(s)." }));
+        }
+        body.appendChild(list);
+        openModal({
+          title: "Preview backup before replacing data",
+          body: body,
+          actions: [
+            { label: "Cancel", cls: "secondary-button" },
+            { label: "Import and replace", cls: "danger-button", onClick: function () {
+              if (!snapshotUndo("data before backup import")) {
+                toast("Could not keep an undo snapshot (storage full). Export a backup first, then import again.", true);
+                return;
+              }
+              state = imported;
+              if (!save()) { restoreUndo(); return; }
+              render();
+              toast("Backup imported: " + imported.trips.length + " trip(s).",
+                false, "Undo", restoreUndo);
+            } }
+          ]
+        });
       }).catch(function () { toast("Could not read that file.", true); });
     });
     backup.appendChild(h("div", { class: "toolbar" }, [
@@ -1311,6 +1487,15 @@
       fileInput
     ]));
     main.appendChild(backup);
+    var undo = readUndo();
+    if (undo) {
+      main.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Undo available" }),
+        h("p", { text: "Restore " + undo.label + " (" + undo.state.trips.length +
+          " trip(s)). Restoring swaps with your current data, so it can be undone again." }),
+        button("Restore undo snapshot", "secondary-button", restoreUndo)
+      ]));
+    }
 
     var exportsCard = h("div", { class: "card" }, [h("h3", { text: "Trip exports and print" })]);
     if (!state.trips.length) {
@@ -1328,6 +1513,10 @@
         }),
         button("Calendar (.ics)", "secondary-button compact", function () {
           download("travelforge-itinerary.ics", Core.itineraryIcs(tripById(select.value)), "text/calendar"); toast("Calendar file exported.");
+        }),
+        button("Expense report", "secondary-button compact", function () {
+          download("travelforge-expense-report.txt", Core.expenseReportText(tripById(select.value)), "text/plain");
+          toast("Expense report exported.");
         }),
         button("Print summary", "secondary-button compact", function () { printTrip(tripById(select.value)); })
       ]));
@@ -1364,12 +1553,13 @@
 
     var danger = h("div", { class: "card" }, [
       h("h3", { text: "Delete all data" }),
-      h("p", { text: "Removes every trip and setting from this device. Export a backup first if you may need the data again." }),
+      h("p", { text: "Removes every trip and setting from this device. Export a backup first if you may need the data again; one undo snapshot is also kept." }),
       button("Delete all data", "danger-button", function () {
-        confirmDialog("Delete all TravelForge data?", "Every trip on this device will be deleted. This cannot be undone.", "Delete everything", function () {
+        confirmDialog("Delete all TravelForge data?", "Every trip on this device will be deleted. An undo snapshot is kept in Data & settings.", "Delete everything", function () {
+          snapshotUndo("all data before deletion");
           state = Core.emptyState();
           state.settings.seeded = true;
-          save(); render(); toast("All data deleted.");
+          save(); render(); toast("All data deleted.", false, "Undo", restoreUndo);
         });
       })
     ]);
@@ -1414,6 +1604,15 @@
     trip.places.forEach(function (p) {
       area.appendChild(h("p", { text: p.name + (p.area ? " · " + p.area : "") + " · " + p.priority }));
     });
+    var split = Core.expenseSplit(trip);
+    if (split.hasSplit && split.settlements.length) {
+      area.appendChild(h("h2", { text: "Settlements" }));
+      split.settlements.forEach(function (m) {
+        area.appendChild(h("p", { text: m.from + " pays " + m.to + " " +
+          Core.formatMoney(m.amount, split.currency) }));
+      });
+    }
+    area.appendChild(h("p", { text: "Keep this summary private: it contains confirmation codes you entered." }));
     area.appendChild(h("p", { text: "TravelForge by A.R.J" }));
     window.print();
   }
@@ -1441,9 +1640,9 @@
   function stopCountdownTimer() {
     if (countdownTimer !== null) { clearInterval(countdownTimer); countdownTimer = null; }
   }
-  window.addEventListener("pagehide", function () { stopCountdownTimer(); save(); });
+  window.addEventListener("pagehide", function () { stopCountdownTimer(); flushSave(); });
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) { stopCountdownTimer(); save(); }
+    if (document.hidden) { stopCountdownTimer(); flushSave(); }
     else startCountdownTimer();
   });
 
@@ -1455,6 +1654,7 @@
   try { history.replaceState({ tf: true, view: view }, ""); } catch (e) { /* embedded shell */ }
   hookNativeBack();
   render();
+  if (pendingNotice) toast(pendingNotice, true);
   startCountdownTimer();
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register("sw.js").catch(function () { /* offline cache is progressive enhancement */ });

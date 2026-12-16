@@ -4,9 +4,9 @@ Research completed before implementation. TravelForge is an installable Android 
 
 ## Competitor findings
 
-- TripIt organizes bookings forwarded by email into a chronological itinerary; strengths are booking import and calendar sync, weaknesses are no budget tracking, no packing lists, and document limits on the free tier. TravelForge covers bookings, documents, budget, and packing together, offline and free of account requirements.
-- Wanderlog is a collaborative, map-first planner with group expense splitting; offline access and route optimization sit behind its Pro paywall. TravelForge makes offline use the default for the whole trip, not a paid extra.
-- Tripsy offers a polished day-by-day timeline and multi-currency expenses on Apple platforms. TravelForge targets Android and Windows installable apps with the same timeline depth plus packing and document-expiry warnings.
+- Email-forwarding organizers organize bookings forwarded by email into a chronological itinerary; strengths are booking import and calendar sync, weaknesses are no budget tracking, no packing lists, and document limits on the free tier. TravelForge covers bookings, documents, budget, and packing together, offline and free of account requirements.
+- Collaborative map-first planners offer with group expense splitting; offline access and route optimization often sit behind a Pro paywall. TravelForge makes offline use the default for the whole trip, not a paid extra.
+- Polished Apple-platform planners offer day-by-day timeline and multi-currency expenses on Apple platforms. TravelForge targets Android and Windows installable apps with the same timeline depth plus packing and document-expiry warnings.
 - Common paid features across competitors — offline itinerary, unlimited documents/attachments metadata, budget tracking, calendar export — are included in TravelForge without a paywall, within local technical limits.
 - Deliberately not copied: email-forwarding import and cloud collaboration require servers, accounts, and privacy trade-offs that conflict with the offline, on-device design. Manual booking entry with confirmation codes covers the core need.
 
@@ -15,9 +15,9 @@ Research completed before implementation. TravelForge is an installable Android 
 - Web App Manifest and service-worker guidance (MDN/Chrome): name, standalone display, 192/512 icons, separate maskable icon with artwork inside the central safe zone (radius 40% of width), cache-first app shell with old-cache cleanup, secure-context registration only.
 - WCAG-oriented practice: visible focus, keyboard operation, aria labels and live regions, 44px+ touch targets, `prefers-reduced-motion`, skip link, sufficient contrast of gold text on glossy black.
 - Content Security Policy: `default-src 'self'`, no inline scripts, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. All user text is rendered with `textContent`, never injected as HTML.
-- Date/time correctness: date-only arithmetic in UTC so DST never shifts a calendar day; countdown uses the destination IANA timezone via `Intl.DateTimeFormat`; impossible dates (for example 2027-02-30) are rejected; `.ics` export carries `TZID` for timed items and `VALUE=DATE` for all-day items.
+- Date/time correctness: date-only arithmetic in UTC so DST never shifts a calendar day; countdown uses the destination IANA timezone via `Intl.DateTimeFormat`; impossible dates (for example 2027-02-30) are rejected; `.ics` export converts destination wall times to UTC instants (correct across DST in every client, overnight items included) and uses `VALUE=DATE` for all-day items; itinerary and bookings are both exported.
 - CSV safety: cells beginning with `=`, `+`, `-`, or `@` are neutralized against spreadsheet formula injection.
-- Money: amounts are rounded to cents; conversion uses only user-entered exchange rates. No rate is ever invented or fetched.
+- Money: amounts keep currency-appropriate precision (for example zero decimals for JPY); equal splits allocate remainder minor units deterministically so shares sum exactly; conversion uses only user-entered exchange rates. No rate is ever invented or fetched.
 
 ## Platform research and limits
 

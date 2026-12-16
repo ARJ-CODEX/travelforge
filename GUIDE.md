@@ -27,11 +27,11 @@ A new trip opens on its **Overview** with three suggested first steps: add an it
 
 ## 3. Itinerary timeline
 
-In a trip, open **Itinerary** to add flights, stays, transport, sights, meals, activities, and free time with dates and start/end times. Items are grouped by day in time order on a route timeline. Overlapping timed items are flagged as conflicts on the Itinerary and Overview tabs. Tick items done as you complete them. Export the itinerary as a calendar (`.ics`) file — times carry the trip timezone — or as CSV from **Data & settings**.
+In a trip, open **Itinerary** to add flights, stays, transport, sights, meals, activities, and free time with dates and start/end times. Items are grouped by day in time order on a route timeline. Overlapping timed items, tight transfers (less than 45 minutes between items), and items dated outside the trip dates are flagged on the Itinerary and Overview tabs. An end time at or before the start time means the item runs overnight into the next day, for example a red-eye flight; it is shown with (+1 day). The Overview shows Today at the destination and the next upcoming items by the destination clock, and the Dashboard shows the next event. Tick items done as you complete them. Export the itinerary and bookings as a calendar (`.ics`) file — destination wall times are converted to UTC instants, so they are correct across daylight-saving changes in every calendar app — or as CSV from **Data & settings**.
 
 ## 4. Bookings
 
-**Bookings** store type, provider, confirmation code, check-in/check-out dates and times, location, cost and currency, notes, and an optional secure (`https`) link. Hotel stays show the number of nights. Everything is available offline, for example at the airport or hotel desk.
+**Bookings** store type, provider, confirmation code, check-in/check-out dates and times, location, cost and currency, notes, and an optional secure (`https`) link. Confirmation codes and document references are masked by default (only the last 4 characters show); tap **Reveal** to see the full code for this session, **Hide** to mask it again. Hotel stays show the number of nights. Everything is available offline, for example at the airport or hotel desk.
 
 ## 5. Documents
 
@@ -39,7 +39,7 @@ In a trip, open **Itinerary** to add flights, stays, transport, sights, meals, a
 
 ## 6. Expenses and budget
 
-Record each expense with date, category (Transport, Lodging, Food, Activities, Shopping, Fees, Health, Other), amount, currency, who paid, and notes. Totals are shown per currency and per category. To compare spending with the trip budget, open **Edit trip** and enter your own exchange rates to the budget currency, for example `USD=0.92, GBP=1.17` when the budget currency is EUR. TravelForge never invents a rate: currencies without a rate are listed as not converted instead of being included incorrectly. Export expenses as CSV from the Expenses tab or Data & settings.
+Record each expense with date, category (Transport, Lodging, Food, Activities, Shopping, Fees, Health, Other), amount, currency, who paid, and notes. Totals are shown per currency and per category. To compare spending with the trip budget, open **Edit trip** and enter your own exchange rates to the budget currency, for example `USD=0.92, GBP=1.17` when the budget currency is EUR. TravelForge never invents a rate: currencies without a rate are listed as not converted instead of being included incorrectly. Add who paid each expense, and optionally who it splits among (comma separated; empty means all travelers equally). The Expenses tab shows equal-split balances and suggested settlements (who pays whom), with exact rounding to each currency's smallest unit. Currencies without an exchange rate keep their own separate settlements. Export expenses as CSV or download a full **Expense report** (totals, categories, payers, balances, settlements) from the Expenses tab or Data & settings.
 
 ## 7. Packing checklists
 
@@ -58,7 +58,7 @@ The **Trips** view searches titles, destinations, travelers, itinerary items, bo
 In **Data & settings**:
 
 - **Export backup (JSON)** — a complete backup of every trip and setting.
-- **Import backup** — replaces current data after confirmation. Imported files are validated strictly: invalid dates, unsafe links, oversized files, and hostile entries are rejected or cleaned, never executed. Maximum backup size is 20 MB.
+- **Import backup** — shows a preview listing every trip in the file (title, destination, dates, item counts) before anything changes. Confirming keeps your current data as an undo snapshot, then replaces it; use **Undo** in the message after import, or **Restore undo snapshot** in Data & settings, to go back. Deleting a trip, an item, or all data is undoable the same way. Imported files are validated strictly: invalid dates, unsafe links, oversized files, and hostile entries are rejected or cleaned, never executed. Maximum backup size is 64 MB.
 - **Expenses CSV / Itinerary CSV / Calendar (.ics)** — per-trip exports. CSV cells are protected against spreadsheet formula injection.
 - **Print summary** — a clean printable trip summary (itinerary, bookings, expense totals, packing, places).
 
@@ -76,8 +76,8 @@ The **Back** button appears whenever there is a previous view to return to (it i
 
 - **Dates or countdown look wrong:** check the trip timezone in Edit trip.
 - **Budget total seems incomplete:** look for currencies listed as not converted and add exchange rates.
-- **Import fails:** confirm the file is a TravelForge JSON backup under 20 MB.
-- **Storage full:** export a backup, then delete old trips.
+- **Import fails:** confirm the file is a TravelForge JSON backup under 64 MB.
+- **Storage full:** TravelForge tells you when a change could not be saved (it never pretends a failed save succeeded). Export a backup, then delete old trips. If saved data ever becomes unreadable, the original is preserved on the device and the app tells you instead of silently discarding it.
 - **Windows SmartScreen warning:** the build is unsigned; only continue for builds obtained from the owner.
 - **Android blocks the APK:** allow installation from the download source in Android settings, then retry.
 

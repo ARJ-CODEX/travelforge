@@ -99,7 +99,7 @@ test("import parsing rejects invalid and oversized backups", () => {
   assert.throws(() => Core.parseImport("not json"), /not valid JSON/);
   assert.throws(() => Core.parseImport("{}"), /does not contain/);
   assert.throws(() => Core.parseImport('{"trips":[{"noTitle":true}]}'), /No valid trips/);
-  assert.throws(() => Core.parseImport("x".repeat(21 * 1024 * 1024)), /20 MB/);
+  assert.throws(() => Core.parseImport("x".repeat(65 * 1024 * 1024)), /64 MB/);
   const ok = Core.parseImport(Core.exportState(Core.sampleState()));
   assert.equal(ok.trips.length, 1);
 });
@@ -188,13 +188,15 @@ test("CSV export neutralizes formula injection and quotes cells", () => {
   assert.ok(Core.itineraryCsv(trip).startsWith("Date,Time,End"));
 });
 
-test("ICS export carries timezone, escapes text, handles all-day items", () => {
+test("ICS export converts wall time to UTC, escapes text, handles all-day items", () => {
   const trip = tripWith({ itinerary: [
     { id: "i1", title: "Dinner; with, friends", date: "2027-03-11", time: "19:30", endTime: "21:00", location: "Old town" },
     { id: "i2", title: "Free day", date: "2027-03-12", time: "" }
   ] });
   const ics = Core.itineraryIcs(trip, new Date("2027-01-01T00:00:00Z"));
-  assert.ok(ics.includes("DTSTART;TZID=Europe/Lisbon:20270311T193000"));
+  // 19:30 in Lisbon on 2027-03-11 is 19:30 UTC (winter time, before DST).
+  assert.ok(ics.includes("DTSTART:20270311T193000Z"));
+  assert.ok(ics.includes("DTEND:20270311T210000Z"));
   assert.ok(ics.includes("SUMMARY:Dinner\\; with\\, friends"));
   assert.ok(ics.includes("DTSTART;VALUE=DATE:20270312"));
   assert.ok(ics.includes("DTEND;VALUE=DATE:20270313"));
@@ -390,7 +392,102 @@ test("pro entitlements: free is complete, key format validated, no fake activati
 
 test("service worker caches the shell and cleans old caches", () => {
   const sw = read("sw.js");
-  assert.match(sw, /travelforge-v3/);
+  assert.match(sw, /travelforge-v4/);
   assert.match(sw, /caches\.delete/);
   assert.match(sw, /skipWaiting/);
+});
+
+test("DST conversion, overnight items, tight-transfer and outside warnings", () => {
+  assert.equal(Core.zonedTimeToUtc("2027-01-15", "10:00", "Europe/Lisbon").toISOString(), "2027-01-15T10:00:00.000Z");
+  assert.equal(Core.zonedTimeToUtc("2027-07-15", "10:00", "Europe/Lisbon").toISOString(), "2027-07-15T09:00:00.000Z");
+  assert.equal(Core.zonedTimeToUtc("2027-07-15", "10:00", "America/New_York").toISOString(), "2027-07-15T14:00:00.000Z");
+  assert.equal(Core.zonedTimeToUtc("2027-01-15", "10:00", "America/New_York").toISOString(), "2027-01-15T15:00:00.000Z");
+  const trip = tripWith({ itinerary: [
+    { title: "Red-eye", date: "2027-03-10", time: "23:00", endTime: "01:30" },
+    { title: "Early tour", date: "2027-03-11", time: "02:00", endTime: "03:00" },
+    { title: "Far away", date: "2027-04-01", time: "10:00", endTime: "11:00" }
+  ], bookings: [{ type: "Hotel", provider: "H", startDate: "2027-03-10", startTime: "15:00",
+    endDate: "2027-03-12", endTime: "11:00" }] });
+  const kinds = Core.itineraryWarnings(trip).map((w) => w.kind);
+  assert.ok(kinds.includes("tight") && kinds.includes("outside"));
+  assert.equal(Core.itemSpan(trip.itinerary[0]).overnight, true);
+  const ics = Core.itineraryIcs(trip, new Date("2027-01-01T00:00:00Z"));
+  assert.ok(ics.includes("SUMMARY:Red-eye") && ics.includes("DTEND:20270311T013000Z"), "overnight end next day");
+  assert.ok(ics.includes("SUMMARY:Hotel: H"), "bookings exported to calendar");
+  assert.ok(ics.split("\r\n").every((l) => l.length <= 75), "RFC 5545 line folding");
+});
+
+test("expense split: exact cents, settlements, foreign currency kept separate", () => {
+  const trip = tripWith({ travelers: ["A", "B", "C"], expenses: [
+    { description: "Dinner", amount: 100, currency: "EUR", paidBy: "A" },
+    { description: "Taxi", amount: 10, currency: "JPY", paidBy: "B" },
+    { description: "Solo", amount: 30, currency: "EUR", paidBy: "C", splitAmong: ["C"] }
+  ] });
+  const split = Core.expenseSplit(trip);
+  const sum = split.balances.reduce((a, b) => a + Math.round(b.balance * 100), 0);
+  assert.equal(sum, 0, "balances sum to zero exactly");
+  assert.deepEqual(split.settlements, [
+    { from: "B", to: "A", amount: 33.33 }, { from: "C", to: "A", amount: 33.33 }]);
+  assert.equal(split.foreign[0].currency, "JPY");
+  assert.ok(split.foreign[0].settlements.every((m) => Number.isInteger(m.amount)), "JPY whole yen");
+  const report = Core.expenseReportText(trip);
+  assert.match(report, /B pays A/);
+  assert.match(report, /Not converted/);
+  assert.equal(Core.maskSecret("ABC123XYZ"), "\u2022\u2022\u2022\u2022XYZ".slice(0, 4) + "3XYZ");
+  assert.equal(Core.maskSecret("ab"), "\u2022\u2022\u2022\u2022");
+});
+
+test("today/next uses destination date; search covers notes body", () => {
+  const trip = tripWith({ timezone: "Asia/Tokyo", itinerary: [
+    { title: "Past", date: "2027-03-09", time: "10:00" },
+    { title: "Today item", date: "2027-03-10", time: "09:00" },
+    { title: "Future", date: "2027-03-12", time: "09:00" }
+  ], notesList: [{ title: "N", body: "hidden waterfall trailhead" }] });
+  const tn = Core.todayAndNext(trip, new Date("2027-03-09T16:00:00Z")); // Mar 10 in Tokyo
+  assert.equal(tn.today, "2027-03-10");
+  assert.equal(tn.todayItems[0].title, "Today item");
+  assert.equal(tn.nextItem.title, "Today item");
+  const state = Core.sanitizeState({ trips: [JSON.parse(JSON.stringify(trip))] });
+  assert.equal(Core.searchTrips(state, "waterfall", "All").length, 1);
+  const preview = Core.importPreview(state);
+  assert.equal(preview[0].counts.itinerary, 3);
+});
+
+test("stress: maximum-size state sanitizes, searches, splits within budget", () => {
+  const big = { trips: Array.from({ length: 220 }, (_, t) => ({
+    id: "trip-" + t, title: "Trip " + t + " " + "x".repeat(50),
+    startDate: "2027-03-10", endDate: "2027-03-15", timezone: "Europe/Lisbon",
+    budget: { amount: 5000, currency: "EUR" }, rates: { USD: 0.9 },
+    travelers: ["A", "B", "C", "D"],
+    itinerary: Array.from({ length: 120 }, (_, i) => ({ title: "Item " + i, date: "2027-03-11",
+      time: String(i % 24).padStart(2, "0") + ":00", endTime: String(i % 24).padStart(2, "0") + ":30" })),
+    expenses: Array.from({ length: 800 }, (_, i) => ({ description: "E" + i, amount: 3.33,
+      currency: i % 3 ? "EUR" : "USD", paidBy: ["A", "B", "C", "D"][i % 4], date: "2027-03-11" })),
+    packing: Array.from({ length: 200 }, (_, i) => ({ name: "P" + i, packed: i % 2 === 0 }))
+  })) };
+  const started = Date.now();
+  const state = Core.sanitizeState(big);
+  assert.equal(state.trips.length, Core.LIMITS.trips);
+  const found = Core.searchTrips(state, "trip 199", "All");
+  assert.ok(found.length >= 1);
+  const split = Core.expenseSplit(state.trips[0]);
+  assert.equal(split.balances.reduce((a, b) => a + Math.round(b.balance * 100), 0), 0);
+  const warnings = Core.itineraryWarnings(state.trips[0]);
+  assert.ok(warnings.length > 0);
+  const json = Core.exportState(state);
+  assert.equal(Core.parseImport(json).trips.length, Core.LIMITS.trips);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 120000, "stress workload took " + elapsed + "ms");
+});
+
+test("hostile import volume: deep junk, duplicates, oversized strings", () => {
+  const junk = { trips: Array.from({ length: 1000 }, (_, i) => ({
+    id: "dup", title: i % 2 ? "Ok " + i : "",
+    itinerary: "nope", expenses: [null, 42, { description: "x".repeat(100000), amount: 1e308 }],
+    notesList: [{ title: "N", body: "y".repeat(500000) }]
+  })) };
+  const state = Core.sanitizeState(junk);
+  assert.ok(state.trips.length <= Core.LIMITS.trips);
+  assert.ok(state.trips.every((t) => t.notesList.every((n) => n.body.length <= 20000)));
+  assert.throws(() => Core.parseImport("{".repeat(100000)), /not valid JSON/);
 });

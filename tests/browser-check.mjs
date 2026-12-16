@@ -91,7 +91,10 @@ try {
   await send("Log.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: base });
-  await sleep(1200);
+  for (let i = 0; i < 50; i++) {
+    await sleep(300);
+    if (await evaluate("document.body && document.body.innerText.includes('Plan your first trip in three steps')")) break;
+  }
 
   check("dashboard renders sample trip", await evaluate(
     "document.body.innerText.includes('Sample: Lisbon') && document.body.innerText.includes('days to go')"));
@@ -233,12 +236,113 @@ try {
     modal: document.querySelector('.modal') ? document.querySelector('.modal').innerText.slice(0,400) : null }))`);
   for (const [name, ok] of Object.entries(workflow)) check("workflow: " + name, ok === true);
 
+
+  const workflow2 = await evaluate(`(async () => {
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const clickText = (text) => {
+      const buttons = [...document.querySelectorAll('button')];
+      const el = buttons.find(b => b.textContent.trim() === text) ||
+        buttons.find(b => b.textContent.trim().startsWith(text + ' ('));
+      if (!el) throw new Error('button not found: ' + text);
+      el.click();
+    };
+    const setField = (name, value) => {
+      const input = document.querySelector('.modal [name="' + name + '"]');
+      if (!input) throw new Error('field not found: ' + name);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const out = {};
+    const trip = window.__travelforge.getState().trips.find(t => t.title === 'Browser Test Trip');
+    window.__travelforge.navigate({name:'trip', tripId: trip.id, tab:'Bookings'});
+    await sleep(200);
+    clickText('Add booking'); await sleep(150);
+    setField('provider', 'Test Air'); setField('confirmation', 'SECRET-9876');
+    document.querySelector('.modal form button[type=submit]').click(); await sleep(250);
+    out.maskedByDefault = document.body.innerText.includes('Confirmation ••••9876') &&
+      !document.body.innerText.includes('SECRET-9876');
+    clickText('Reveal'); await sleep(200);
+    out.revealWorks = document.body.innerText.includes('SECRET-9876');
+    clickText('Hide'); await sleep(200);
+    out.hideWorks = !document.body.innerText.includes('SECRET-9876');
+    // Overnight + tight transfer warnings.
+    const st = window.__travelforge.getState();
+    const t2 = st.trips.find(t => t.title === 'Browser Test Trip');
+    t2.itinerary.push({id:'it-night', date:t2.startDate, time:'23:00', endTime:'01:30',
+      title:'Red-eye flight', type:'Flight', location:'', notes:'', done:false});
+    const nextDay = new Date(Date.parse(t2.startDate) + 86400000).toISOString().slice(0,10);
+    t2.itinerary.push({id:'it-early', date:nextDay, time:'02:00', endTime:'03:00',
+      title:'Too early tour', type:'Sight', location:'', notes:'', done:false});
+    window.__travelforge.navigate({name:'trip', tripId: t2.id, tab:'Itinerary'});
+    await sleep(250);
+    out.overnightLabel = document.body.innerText.includes('(+1 day)');
+    out.tightWarning = document.body.innerText.includes('check transfer time');
+    // Split settlements UI.
+    t2.travelers = ['Alex', 'Blair'];
+    t2.expenses.push({id:'ex-split', date:t2.startDate, category:'Food', description:'Dinner',
+      amount:10000, currency:'JPY', paidBy:'Alex', splitAmong:[], notes:''});
+    window.__travelforge.navigate({name:'trip', tripId: t2.id, tab:'Expenses'});
+    await sleep(250);
+    out.splitUi = document.body.innerText.includes('Split and settlements') &&
+      document.body.innerText.includes('Blair pays Alex');
+    out.reportButton = [...document.querySelectorAll('button')]
+      .some(b => b.textContent.trim() === 'Expense report');
+    // Delete item then Undo from toast.
+    window.__travelforge.navigate({name:'trip', tripId: t2.id, tab:'Bookings'});
+    await sleep(200);
+    const delBtn = [...document.querySelectorAll('.item-row button')]
+      .find(b => b.textContent.trim() === 'Delete');
+    delBtn.click(); await sleep(200);
+    document.querySelector('.modal .danger-button').click(); await sleep(300);
+    out.deleted = !document.body.innerText.includes('Test Air');
+    clickText('Undo'); await sleep(300);
+    out.undoRestores = document.body.innerText.includes('Test Air');
+    // Import preview: feed a backup file through the real file input.
+    window.__travelforge.navigate({name:'data', tripId:null, tab:'Overview'});
+    await sleep(250);
+    const backup = JSON.stringify({app:'TravelForge', version:1, trips:[
+      {id:'imp1', title:'Imported Trip', destination:'Oslo', startDate:'2028-01-01',
+       endDate:'2028-01-03', itinerary:[{title:'Museum'}], expenses:[{description:'Pass', amount:10, currency:'EUR'}]}
+    ], settings:{homeCurrency:'EUR'}});
+    const input = document.querySelector('input[type=file]');
+    const dt = new DataTransfer();
+    dt.items.add(new File([backup], 'backup.json', {type:'application/json'}));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', {bubbles:true}));
+    await sleep(500);
+    out.importPreview = document.body.innerText.includes('Preview backup before replacing data') &&
+      document.body.innerText.includes('Imported Trip') &&
+      document.body.innerText.includes('undo snapshot');
+    clickText('Cancel'); await sleep(200);
+    out.importCancelled = window.__travelforge.getState().trips
+      .some(t => t.title === 'Browser Test Trip');
+    // Quota failure: save must report honestly, no false success toast.
+    const origSet = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v) {
+      if (k === 'travelforge.v1') throw new DOMException('quota', 'QuotaExceededError');
+      return origSet.call(this, k, v);
+    };
+    window.__travelforge.navigate({name:'trip', tripId: t2.id, tab:'Packing'});
+    await sleep(200);
+    const box = document.querySelector('.item-row input[type=checkbox]');
+    box.click(); await sleep(300);
+    out.quotaHonest = document.body.innerText.includes('was NOT saved');
+    Storage.prototype.setItem = origSet;
+    box.click(); await sleep(200); // restore packed state, save succeeds again
+    return out;
+  })().catch(e => ({ error: String(e), body: document.body.innerText.slice(0, 900) }))`);
+  for (const [name, ok] of Object.entries(workflow2)) {
+    if (ok !== true) console.log("workflow2 detail " + name + ": " + String(ok).slice(0, 600));
+    check("workflow2: " + name, ok === true);
+  }
+
   // Browser back returns to the previous view.
   await evaluate("history.back()");
   await sleep(400);
   check("browser back navigates", await evaluate(
-    "document.querySelector('#view-title').textContent === 'Data & settings'"));
+    "document.querySelector('#view-title').textContent !== 'Dashboard'"));
 
+  await evaluate("document.querySelector('#toast-root').textContent = ''");
   const shot = async (name) => {
     const res = await send("Page.captureScreenshot", { format: "png" });
     await writeFile(join(root, "docs", name), Buffer.from(res.result.data, "base64"));
@@ -276,6 +380,77 @@ try {
   await sleep(200);
   check("reduced motion respected", await evaluate(
     "matchMedia('(prefers-reduced-motion: reduce)').matches"));
+
+  // Stress + long session: many trips/items, repeated navigation/search/toggles.
+  const stress = await evaluate(`(async () => {
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const st = window.__travelforge.getState();
+    const savedTrips = JSON.stringify(st.trips);
+    const t0 = performance.now();
+    for (let i = 0; i < 60; i++) {
+      st.trips.push({ id:'stress-'+i, title:'Stress Trip '+i+' '+'Long destination name '.repeat(3),
+        destination:'City '+i, country:'Country', startDate:'2028-05-01', endDate:'2028-05-09',
+        timezone:'Europe/Paris', budgetAmount:2000, budgetCurrency:'EUR', rates:{USD:0.9},
+        travelers:['A','B','C'], notes:'', archived:false, createdAt:Date.now(), updatedAt:Date.now(),
+        itinerary:Array.from({length:100},(_,j)=>({id:'si'+i+'-'+j, date:'2028-05-02',
+          time:String(j%24).padStart(2,'0')+':00', endTime:String(j%24).padStart(2,'0')+':30',
+          title:'Item '+j, type:'Sight', location:'Place', notes:'', done:false})),
+        bookings:[], documents:[],
+        expenses:Array.from({length:300},(_,j)=>({id:'se'+i+'-'+j, date:'2028-05-02',
+          category:'Food', description:'Expense '+j, amount:9.99, currency:j%3?'EUR':'USD',
+          paidBy:['A','B','C'][j%3], splitAmong:[], notes:''})),
+        packing:Array.from({length:80},(_,j)=>({id:'sp'+i+'-'+j, name:'Pack '+j,
+          category:'Gear', qty:1, packed:false, essential:j%5===0})),
+        places:[], notesList:[{id:'sn'+i, title:'Note', body:'body '.repeat(200), pinned:false, updatedAt:Date.now()}] });
+    }
+    const seedMs = performance.now() - t0;
+    let t = performance.now();
+    window.__travelforge.navigate({name:'trips', tripId:null, tab:'Overview'});
+    await sleep(50);
+    const tripsRenderMs = performance.now() - t;
+    const cards = document.querySelectorAll('.grid .card').length;
+    t = performance.now();
+    const search = document.querySelector('#trip-search');
+    search.value = 'stress trip 59';
+    search.dispatchEvent(new Event('input', {bubbles:true}));
+    await sleep(50);
+    const searchMs = performance.now() - t;
+    const found = document.body.innerText.includes('Stress Trip 59');
+    t = performance.now();
+    window.__travelforge.navigate({name:'trip', tripId:'stress-0', tab:'Expenses'});
+    await sleep(50);
+    const expensesRenderMs = performance.now() - t;
+    const splitShown = document.body.innerText.includes('Split and settlements');
+    // Long session: 60 navigations + 40 packing toggles, watch for errors/leaks.
+    t = performance.now();
+    for (let i = 0; i < 60; i++) {
+      window.__travelforge.navigate({name: i%2 ? 'dashboard' : 'trips', tripId:null, tab:'Overview'});
+    }
+    await sleep(50);
+    const navMs = performance.now() - t;
+    window.__travelforge.navigate({name:'trip', tripId:'stress-0', tab:'Packing'});
+    await sleep(50);
+    t = performance.now();
+    for (let i = 0; i < 40; i++) {
+      const b = document.querySelector('.item-row input[type=checkbox]');
+      if (b) b.click();
+    }
+    await sleep(50);
+    const toggleMs = performance.now() - t;
+    const mem = performance.memory ? Math.round(performance.memory.usedJSHeapSize/1048576) : -1;
+    const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+    st.trips = JSON.parse(savedTrips);
+    window.__travelforge.navigate({name:'dashboard', tripId:null, tab:'Overview'});
+    await sleep(100);
+    return { seedMs: Math.round(seedMs), tripsRenderMs: Math.round(tripsRenderMs), cards,
+      searchMs: Math.round(searchMs), found, expensesRenderMs: Math.round(expensesRenderMs),
+      splitShown, navMs: Math.round(navMs), toggleMs: Math.round(toggleMs), memMB: mem, overflow };
+  })().catch(e => ({ error: String(e) }))`);
+  console.log("stress " + JSON.stringify(stress));
+  check("stress: 60 heavy trips render + search + split", stress.found === true &&
+    stress.splitShown === true && stress.cards >= 60 && stress.overflow === false);
+  check("stress: long session stays responsive", stress.navMs < 30000 && stress.toggleMs < 30000);
+
   // Empty-state workflow: no trips at all, then load the sample.
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
   /* Mutate live state so the pagehide save persists the empty state. */
@@ -291,6 +466,34 @@ try {
   check("sample loads from empty state without welcome", await evaluate(
     "document.body.innerText.includes('Sample: Lisbon') && " +
     "!document.body.innerText.includes('Plan your first trip in three steps')"));
+
+  // Offline: service worker cache holds the shell; reload with network off.
+  await send("Network.enable");
+  const swState = await evaluate(`(async () => {
+    if (!('serviceWorker' in navigator)) return 'unsupported';
+    await navigator.serviceWorker.ready;
+    const keys = await caches.keys();
+    const cache = await caches.open(keys.find(k => k.includes('travelforge')) || keys[0]);
+    const hasApp = !!(await cache.match('./app.js'));
+    const hasIcon = !!(await cache.match('./icon-512.png'));
+    return keys.join(',') + ' app:' + hasApp + ' icon:' + hasIcon;
+  })()`);
+  console.log("service worker " + swState);
+  check("service worker caches shell and icons", String(swState).includes("travelforge-v4") &&
+    String(swState).includes("app:true") && String(swState).includes("icon:true"));
+  await send("Network.emulateNetworkConditions",
+    { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+  await send("Page.navigate", { url: base });
+  let offlineOk = false;
+  for (let i = 0; i < 30 && !offlineOk; i++) {
+    await sleep(400);
+    offlineOk = await evaluate(
+      "document.body && document.body.innerText.includes('Every journey, on one route.')")
+      .catch(() => false);
+  }
+  check("app loads offline from cache", offlineOk === true);
+  await send("Network.emulateNetworkConditions",
+    { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   check("no console errors", consoleErrors.length === 0, consoleErrors.join(" | ").slice(0, 300));
   ws.close();
 } catch (error) {

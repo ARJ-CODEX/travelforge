@@ -33,14 +33,14 @@ Your trips are stored locally per device. Export a backup from **Data & settings
 ## Features
 
 - **Trips and countdown** — destination timezone (IANA) drives a correct countdown and calendar export wherever your device is.
-- **Itinerary timeline** — day-grouped, time-ordered items with done states and overlap conflict warnings; export as `.ics` calendar or CSV.
-- **Bookings** — flights, hotels, trains, cars, tours with confirmation codes, check-in/out, nights, cost, and secure https links.
+- **Itinerary timeline** — day-grouped, time-ordered items with done states, overlap / tight-transfer (under 45 min) / outside-trip-dates warnings, overnight items (end time at or before start = next day), and a Today / next-event view by destination clock; export itinerary + bookings as `.ics` calendar (destination wall times converted to UTC, correct across DST) or CSV.
+- **Bookings** — flights, hotels, trains, cars, tours with confirmation codes (masked by default, tap Reveal), check-in/out, nights, cost, and secure https links. Document references are masked the same way.
 - **Documents (metadata only)** — passport/visa/ticket expiry tracking with validity warnings. Files are never uploaded or copied.
-- **Expenses and budget** — per-currency and per-category totals. Conversion uses only exchange rates you enter; currencies without a rate are reported separately, never converted with an invented rate.
+- **Expenses, budget, and splitting** — per-currency, per-category, and per-payer totals; equal-split balances and suggested settlements with exact minor-unit rounding (whole yen for JPY, and so on); a downloadable expense report. Conversion uses only exchange rates you enter; currencies without a rate keep separate balances, never an invented rate.
 - **Packing** — City break, Beach, Business, Winter, Camping, and Family templates; quantities, essential flags, progress.
 - **Places and offline notes** — priorities, visited state, optional coordinates, pinned notes.
 - **Search and filters** — across trips and every nested item; filter Upcoming / Active / Past / Archived.
-- **Backup, import, export, print** — full JSON backup, strict hostile-file validation on import, CSV exports with spreadsheet formula-injection protection, clean print summary.
+- **Backup, import, export, print** — full JSON backup; import shows a preview of every trip in the file and keeps your current data as an undo snapshot before replacing anything (delete trip/item/all are undoable too); strict hostile-file validation, CSV exports with spreadsheet formula-injection protection, expense report, clean print summary.
 - **Clear first run** — welcome with three first steps, labeled sample trip, one primary action per empty state, required fields marked, optional trip details under "More options", item counts on trip tabs.
 - **Navigation and accessibility** — Back (shown whenever a previous view exists)/Close/Escape and Android/browser back, unsaved-change confirmation, keyboard support, visible focus, reduced-motion support, large touch targets.
 - **Private by design** — no account, tracking, advertising, or network sync. Data stays on the device.
