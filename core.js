@@ -72,7 +72,7 @@
   }
   function isValidTimeZone(tz) {
     if (typeof tz !== "string" || tz.length > 64 || !/^[A-Za-z0-9_+\-/]+$/.test(tz)) return false;
-    try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch (e) { return false; }
+    try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch (e) { return false; }
   }
   /* Calendar date "today" in a given IANA timezone, independent of the device timezone. */
   var formatterCache = {};
@@ -137,7 +137,7 @@
     try {
       var c = currency(cur);
       return cachedFormatter("money:" + c, function () {
-        return new Intl.NumberFormat("en", { style: "currency", currency: c });
+        return new Intl.NumberFormat("en-US", { style: "currency", currency: c });
       }).format(amount);
     } catch (e) { return currency(cur) + " " + Number(amount).toFixed(2); }
   }
@@ -388,7 +388,7 @@
     try {
       var c = currency(cur);
       return cachedFormatter("money:" + c, function () {
-        return new Intl.NumberFormat("en", { style: "currency", currency: c });
+        return new Intl.NumberFormat("en-US", { style: "currency", currency: c });
       }).resolvedOptions().maximumFractionDigits;
     } catch (e) { return 2; }
   }

@@ -392,7 +392,7 @@ test("pro entitlements: free is complete, key format validated, no fake activati
 
 test("service worker caches the shell and cleans old caches", () => {
   const sw = read("sw.js");
-  assert.match(sw, /travelforge-v6/);
+  assert.match(sw, /travelforge-v7/);
   assert.match(sw, /allSettled/, "missing binary icons must not fail offline install");
   assert.match(sw, /OPTIONAL/);
   assert.ok(existsSync(root + ".github/workflows/ci.yml"), "CI workflow present");
