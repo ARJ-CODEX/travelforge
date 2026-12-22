@@ -28,6 +28,13 @@
     return Math.min(max, Math.max(min, n));
   }
   function bool(v) { return v === true; }
+  /* Duplicate names are the same person: keeping both charged them a double
+     share in expense splits and duplicated them in traveler lists. */
+  function dedupeNames(names) {
+    var seen = Object.create(null), out = [];
+    names.forEach(function (n) { if (!seen[n]) { seen[n] = true; out.push(n); } });
+    return out;
+  }
   function oneOf(v, list, fallback) { return list.indexOf(v) >= 0 ? v : fallback; }
   var idCounter = 0;
   function makeId(prefix) {
@@ -92,8 +99,11 @@
     return m.year + "-" + m.month + "-" + m.day;
   }
   /* Convert a wall-clock date+time in an IANA timezone to a UTC instant.
-     Iterates the Intl-derived offset so DST transitions resolve correctly;
-     a nonexistent spring-forward time resolves to the nearest valid instant. */
+     Iterates the Intl-derived offset so DST transitions resolve correctly.
+     Convention for edge times (pinned by tests): a nonexistent
+     spring-forward time shifts forward by the gap (02:30 on a 02:00-03:00
+     gap day becomes 03:30 local), and an ambiguous fall-back time resolves
+     to its first (daylight) occurrence. */
   function zonedTimeToUtc(dateStr, timeStr, tz) {
     if (!isValidDate(dateStr) || !isValidTime(timeStr)) return null;
     var zone = isValidTimeZone(tz) ? tz : "UTC";
@@ -127,6 +137,8 @@
     if (toStart === 1) return { phase: "upcoming", days: 1, label: "Tomorrow" };
     if (toStart === 0) return { phase: "today", days: 0, label: "Starts today" };
     if (toEnd !== null && toEnd >= 0) return { phase: "active", days: toEnd, label: toEnd === 0 ? "Last day" : "On trip · " + (toEnd + 1) + " days left" };
+    /* Started but no end date set: open-ended, not completed. */
+    if (toEnd === null) return { phase: "active", days: null, label: "On trip · no end date set" };
     return { phase: "past", days: toEnd, label: "Completed" };
   }
   function currency(v, fallback) {
@@ -181,7 +193,7 @@
       });
     }
     var travelers = Array.isArray(raw.travelers)
-      ? raw.travelers.map(function (x) { return str(x, 60); }).filter(Boolean).slice(0, 30) : [];
+      ? dedupeNames(raw.travelers.map(function (x) { return str(x, 60); }).filter(Boolean)).slice(0, 30) : [];
     return {
       id: safeId(raw.id, seen, "trip"),
       title: title,
@@ -205,10 +217,21 @@
       }),
       bookings: sanitizeList(raw.bookings, seen, function (x, s) {
         var provider = str(x.provider, 160); if (!provider) return null;
+        /* Reversed booking dates (only reachable via import; the form
+           rejects them) swap like reversed trip dates, instead of
+           surviving and exporting as a one-hour calendar event. The
+           start/end times keep their check-in/check-out roles. */
+        var bStart = dateOr(x.startDate), bEnd = dateOr(x.endDate);
+        if (bStart && bEnd && daysBetween(bStart, bEnd) < 0) {
+          var bt = bStart; bStart = bEnd; bEnd = bt;
+        }
         return { id: safeId(x.id, s, "bk"), type: oneOf(x.type, BOOKING_TYPES, "Other"), provider: provider,
-          confirmation: str(x.confirmation, 80), startDate: dateOr(x.startDate), startTime: timeOr(x.startTime),
-          endDate: dateOr(x.endDate), endTime: timeOr(x.endTime), location: str(x.location, 200),
-          cost: num(x.cost, 0, LIMITS.amount, 0), currency: currency(x.currency),
+          confirmation: str(x.confirmation, 80), startDate: bStart, startTime: timeOr(x.startTime),
+          endDate: bEnd, endTime: timeOr(x.endTime), location: str(x.location, 200),
+          cost: num(x.cost, 0, LIMITS.amount, 0),
+          /* Missing/invalid currency falls back to the trip budget currency,
+             never silently to USD on a EUR-budget trip. */
+          currency: currency(x.currency, currency(budget.currency)),
           link: safeUrl(x.link), notes: str(x.notes, LIMITS.text) };
       }),
       documents: sanitizeList(raw.documents, seen, function (x, s) {
@@ -220,10 +243,19 @@
       expenses: sanitizeList(raw.expenses, seen, function (x, s) {
         var desc = str(x.description, 160); if (!desc) return null;
         return { id: safeId(x.id, s, "ex"), date: dateOr(x.date), category: oneOf(x.category, CATEGORIES, "Other"),
-          description: desc, amount: Math.round(num(x.amount, 0, LIMITS.amount, 0) * 1000) / 1000,
-          currency: currency(x.currency), paidBy: str(x.paidBy, 60), notes: str(x.notes, 500),
+          description: desc,
+          /* Keep at least 3 decimals (totals round to the minor unit, so
+             sub-minor amounts must survive), and more for 4-decimal
+             currencies (e.g. CLF) that fixed 3 decimals truncated. */
+          amount: (function () {
+            var scale = Math.pow(10, Math.max(3,
+              currencyExponent(currency(x.currency, currency(budget.currency)))));
+            return Math.round(num(x.amount, 0, LIMITS.amount, 0) * scale) / scale;
+          })(),
+          currency: currency(x.currency, currency(budget.currency)),
+          paidBy: str(x.paidBy, 60), notes: str(x.notes, 500),
           splitAmong: Array.isArray(x.splitAmong)
-            ? x.splitAmong.map(function (n) { return str(n, 60); }).filter(Boolean).slice(0, 30) : [] };
+            ? dedupeNames(x.splitAmong.map(function (n) { return str(n, 60); }).filter(Boolean)).slice(0, 30) : [] };
       }),
       packing: sanitizeList(raw.packing, seen, function (x, s) {
         var name = str(x.name, 120); if (!name) return null;
@@ -252,7 +284,7 @@
      which a future verification step (online or signed offline key) will set.
      No payment details, wallet addresses, or checkout exist in the app yet. */
   var FREE_FEATURES = [
-    { id: "trips", name: "Unlimited trips, itinerary, and bookings", description: "Day-by-day timeline, confirmation codes, document expiry warnings." },
+    { id: "trips", name: "Trips, itinerary, and bookings", description: "Day-by-day timeline, confirmation codes, document expiry warnings. Up to 200 trips and 2,000 items per list on this device." },
     { id: "expenses", name: "Expenses, budget, and packing", description: "Per-currency totals with your own exchange rates; six packing templates." },
     { id: "places-notes", name: "Places and offline notes", description: "Priorities, visited state, pinned notes, full search." },
     { id: "backup-export", name: "Backup, import, CSV/calendar export, print", description: "Your data stays yours, with no account and no lock-in." }
@@ -309,7 +341,10 @@
     return pro;
   }
   function entitlementsFor(settings) {
-    var pro = sanitizePro(settings && settings.pro);
+    /* Local settings only: they were already sanitized on load (imports are
+       downgraded there), so a stored "verified" status is trusted here.
+       Without this, a verified license could never grant Pro. */
+    var pro = sanitizePro(settings && settings.pro, true);
     var flags = {};
     FREE_FEATURES.forEach(function (f) { flags[f.id] = true; });
     PRO_FEATURES.forEach(function (f) { flags[f.id] = pro.plan === "pro"; });
@@ -338,44 +373,160 @@
     }
     return state;
   }
-  function parseImport(text) {
-    if (typeof text !== "string" || text.length > 64 * 1024 * 1024) throw new Error("Backup file is missing or larger than 64 MB.");
+  /* One JSON.parse of the (up to 8 MB) backup text: the import preview
+     needs the raw object for importLimitReport, and re-parsing the whole
+     file a second time doubled peak memory on low-end phones. */
+  var BACKUP_IMPORT_LIMIT_BYTES = 8 * 1024 * 1024;
+  function utf8ByteLength(text) {
+    return typeof TextEncoder !== "undefined"
+      ? new TextEncoder().encode(text).length : text.length;
+  }
+  function parseImportDetailed(text) {
+    /* The cap is on file bytes (what the picker checks), not UTF-16 code
+       units: a backup full of multibyte text must not pass here and fail
+       at the file picker, or the reverse. */
+    if (typeof text !== "string" || utf8ByteLength(text) > BACKUP_IMPORT_LIMIT_BYTES)
+      throw new Error("Backup file is missing or larger than 8 MB.");
     var raw;
     try { raw = JSON.parse(text); } catch (e) { throw new Error("Backup file is not valid JSON."); }
     if (!isObj(raw) || !Array.isArray(raw.trips)) throw new Error("Backup file does not contain TravelForge trips.");
+    if (raw.app !== undefined && raw.app !== "TravelForge") throw new Error("That backup belongs to " + String(raw.app).slice(0, 60) + ", not TravelForge.");
+    var rawVersion = typeof raw.version === "number" ? raw.version
+      : (typeof raw.version === "string" && /^\d+(\.\d+)?$/.test(raw.version.trim())
+        ? Number(raw.version) : NaN);
+    if (rawVersion > VERSION) throw new Error("This backup was made by a newer TravelForge version (format " + raw.version + "). Update TravelForge before importing it.");
     var state = sanitizeState(raw);
     if (!state.trips.length && raw.trips.length) throw new Error("No valid trips were found in the backup file.");
-    return state;
+    return { state: state, raw: raw };
+  }
+  function parseImport(text) { return parseImportDetailed(text).state; }
+  /* What an import will silently drop must be shown in the preview before
+     the user confirms: trips past the cap AND items past the per-list cap
+     (a single list over the limit truncates even when trip count is fine). */
+  var LIST_KEYS = ["itinerary", "bookings", "documents", "expenses", "packing", "places", "notesList"];
+  function importLimitReport(raw, imported) {
+    var report = { rawTrips: 0, droppedTrips: 0, truncatedLists: [], droppedItems: 0,
+      invalidItems: 0, unknownFields: 0, clampedNumbers: 0 };
+    var knownTop = { app: 1, version: 1, exportedAt: 1, trips: 1, settings: 1 };
+    var knownTrip = { id: 1, title: 1, destination: 1, country: 1, startDate: 1, endDate: 1,
+      timezone: 1, budget: 1, budgetAmount: 1, budgetCurrency: 1, rates: 1, travelers: 1,
+      notes: 1, archived: 1, createdAt: 1, updatedAt: 1, itinerary: 1, bookings: 1,
+      documents: 1, expenses: 1, packing: 1, places: 1, notesList: 1 };
+    var knownItem = { id: 1, date: 1, time: 1, endTime: 1, title: 1, type: 1, location: 1,
+      notes: 1, done: 1, provider: 1, confirmation: 1, startDate: 1, startTime: 1, endDate: 1,
+      cost: 1, currency: 1, link: 1, name: 1, reference: 1, expiry: 1, fileName: 1,
+      fileSize: 1, category: 1, description: 1, amount: 1, paidBy: 1, splitAmong: 1,
+      qty: 1, packed: 1, essential: 1, lat: 1, lng: 1, priority: 1, visited: 1,
+      body: 1, pinned: 1, updatedAt: 1 };
+    var knownSettings = { homeCurrency: 1, reduceMotion: 1, seeded: 1, pro: 1 };
+    function countUnknown(obj, known) {
+      if (!isObj(obj)) return;
+      Object.keys(obj).forEach(function (k) { if (!known[k]) report.unknownFields++; });
+    }
+    if (isObj(raw)) {
+      countUnknown(raw, knownTop);
+      countUnknown(raw.settings, knownSettings);
+      if (Array.isArray(raw.trips)) raw.trips.forEach(function (t) {
+        countUnknown(t, knownTrip);
+        if (isObj(t)) LIST_KEYS.forEach(function (k) {
+          if (Array.isArray(t[k])) t[k].forEach(function (item) { countUnknown(item, knownItem); });
+        });
+      });
+    }
+    /* Numbers outside their allowed range are clamped by sanitizing
+       (for example an expense over the amount limit or a latitude past
+       90); count them so the preview can say so instead of importing
+       silently altered values. Only kept trips/items are counted. */
+    function countClamped(v, min, max) {
+      var n = typeof v === "number" ? v
+        : (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+      if (Number.isFinite(n) && (n < min || n > max)) report.clampedNumbers++;
+    }
+    if (isObj(raw) && isObj(raw.settings) && isObj(raw.settings.pro))
+      countClamped(raw.settings.pro.keySavedAt, 0, 4102444800000);
+    if (!isObj(raw) || !Array.isArray(raw.trips) || !imported) return report;
+    report.rawTrips = raw.trips.length;
+    report.droppedTrips = Math.max(0, raw.trips.length - imported.trips.length);
+    var kept = 0;
+    for (var i = 0; i < raw.trips.length && kept < imported.trips.length; i++) {
+      var rawTrip = raw.trips[i];
+      if (!isObj(rawTrip) || !str(rawTrip.title, 120)) continue; /* not a kept trip */
+      var keptTrip = imported.trips[kept++];
+      countClamped(isObj(rawTrip.budget) ? rawTrip.budget.amount
+        : rawTrip.budgetAmount, 0, LIMITS.amount);
+      countClamped(rawTrip.createdAt, 0, 4102444800000);
+      countClamped(rawTrip.updatedAt, 0, 4102444800000);
+      if (isObj(rawTrip.rates)) Object.keys(rawTrip.rates).slice(0, 60)
+        .forEach(function (k) {
+          if (/^[A-Z]{3}$/.test(k)) countClamped(rawTrip.rates[k], 0, 1e6);
+        });
+      var requiredField = { itinerary: ["title", 160], bookings: ["provider", 160],
+        documents: ["name", 160], expenses: ["description", 160],
+        packing: ["name", 120], places: ["name", 160], notesList: ["title", 160] };
+      LIST_KEYS.forEach(function (k) {
+        var keptItems = 0;
+        if (Array.isArray(rawTrip[k])) rawTrip[k].forEach(function (item) {
+          if (keptItems >= LIMITS.itemsPerList || !isObj(item) ||
+              !str(item[requiredField[k][0]], requiredField[k][1])) return;
+          keptItems++;
+          if (k === "bookings") countClamped(item.cost, 0, LIMITS.amount);
+          else if (k === "documents") countClamped(item.fileSize, 0, 1e12);
+          else if (k === "expenses") countClamped(item.amount, 0, LIMITS.amount);
+          else if (k === "packing") countClamped(item.qty, 1, LIMITS.qty);
+          else if (k === "places") {
+            countClamped(item.lat, -90, 90); countClamped(item.lng, -180, 180);
+          } else if (k === "notesList")
+            countClamped(item.updatedAt, 0, 4102444800000);
+        });
+      });
+      LIST_KEYS.forEach(function (k) {
+        var rawLen = Array.isArray(rawTrip[k]) ? rawTrip[k].length : 0;
+        if (rawLen > LIMITS.itemsPerList) {
+          report.truncatedLists.push({ trip: keptTrip.title, list: k,
+            raw: rawLen, kept: keptTrip[k].length });
+          report.droppedItems += rawLen - keptTrip[k].length;
+        } else if (rawLen > keptTrip[k].length) {
+          /* Unreadable items inside a kept trip are dropped by sanitizing;
+             the preview must say so instead of importing silently. */
+          report.invalidItems += rawLen - keptTrip[k].length;
+        }
+      });
+    }
+    return report;
   }
 
   function expenseSummary(trip) {
-    var byCurrency = {}, byCategory = {}, byPayer = {}, converted = 0, unconverted = [];
+    var byCurrency = Object.create(null), byCategory = Object.create(null),
+      byPayer = Object.create(null), converted = 0, unconverted = [];
     trip.expenses.forEach(function (e) {
       byCurrency[e.currency] = (byCurrency[e.currency] || 0) + e.amount;
       var key = e.category;
-      byCategory[key] = byCategory[key] || {};
+      byCategory[key] = byCategory[key] || Object.create(null);
       byCategory[key][e.currency] = (byCategory[key][e.currency] || 0) + e.amount;
       if (e.paidBy) {
-        byPayer[e.paidBy] = byPayer[e.paidBy] || {};
+        byPayer[e.paidBy] = byPayer[e.paidBy] || Object.create(null);
         byPayer[e.paidBy][e.currency] = (byPayer[e.paidBy][e.currency] || 0) + e.amount;
       }
       if (e.currency === trip.budgetCurrency) converted += e.amount;
       else if (trip.rates[e.currency] > 0) converted += e.amount * trip.rates[e.currency];
       else if (unconverted.indexOf(e.currency) < 0) unconverted.push(e.currency);
     });
-    Object.keys(byCurrency).forEach(function (k) { byCurrency[k] = Math.round(byCurrency[k] * 100) / 100; });
+    /* Round to each currency's own minor unit: 3-decimal currencies
+       (KWD/BHD/OMR/...) keep their thousandths and 0-decimal ones
+       (JPY/KRW/...) whole units; a fixed /100 silently ate fils. */
+    Object.keys(byCurrency).forEach(function (k) { byCurrency[k] = roundMoney(byCurrency[k], k); });
     [byCategory, byPayer].forEach(function (group) {
       Object.keys(group).forEach(function (k) {
-        Object.keys(group[k]).forEach(function (c) { group[k][c] = Math.round(group[k][c] * 100) / 100; });
+        Object.keys(group[k]).forEach(function (c) { group[k][c] = roundMoney(group[k][c], c); });
       });
     });
-    converted = Math.round(converted * 100) / 100;
+    converted = roundMoney(converted, trip.budgetCurrency);
     var budget = trip.budgetAmount;
     return {
       byCurrency: byCurrency, byCategory: byCategory, byPayer: byPayer, converted: converted,
       unconvertedCurrencies: unconverted, count: trip.expenses.length,
       budget: budget, budgetCurrency: trip.budgetCurrency,
-      remaining: Math.round((budget - converted) * 100) / 100,
+      remaining: roundMoney(budget - converted, trip.budgetCurrency),
       percentUsed: budget > 0 ? Math.min(999, Math.round((converted / budget) * 1000) / 10) : null,
       overBudget: budget > 0 && converted > budget
     };
@@ -392,26 +543,39 @@
       }).resolvedOptions().maximumFractionDigits;
     } catch (e) { return 2; }
   }
+  function roundMoney(amount, cur) {
+    var scale = Math.pow(10, currencyExponent(cur));
+    return Math.round(amount * scale) / scale;
+  }
   function splitCents(totalCents, names) {
     var base = Math.floor(totalCents / names.length);
     var rest = totalCents - base * names.length;
-    var out = {};
+    var out = Object.create(null);
     names.forEach(function (n, i) { out[n] = (out[n] || 0) + base + (i < rest ? 1 : 0); });
     return out;
   }
   function expenseSplit(trip) {
-    var balances = {}, balanceScale = Math.pow(10, currencyExponent(trip.budgetCurrency));
-    var foreign = {}, foreignScales = {};
-    var people = {};
+    var balances = Object.create(null), balanceScale = Math.pow(10, currencyExponent(trip.budgetCurrency));
+    var foreign = Object.create(null), foreignScales = Object.create(null);
+    var people = Object.create(null);
+    var unassigned = [];
     trip.travelers.forEach(function (n) { people[n] = true; });
     trip.expenses.forEach(function (e) {
-      var participants = (e.splitAmong && e.splitAmong.length) ? e.splitAmong.slice()
-        : (trip.travelers.length ? trip.travelers.slice() : (e.paidBy ? [e.paidBy] : []));
-      if (!participants.length || !e.paidBy) return;
+      var participants = dedupeNames((e.splitAmong && e.splitAmong.length) ? e.splitAmong.slice()
+        : (trip.travelers.length ? trip.travelers.slice() : (e.paidBy ? [e.paidBy] : [])));
+      if (!e.paidBy) {
+        /* A split expense with no payer must never read as "settled". */
+        var splitIntent = (e.splitAmong && e.splitAmong.length > 0) || trip.travelers.length > 1;
+        if (splitIntent && e.amount > 0) {
+          unassigned.push({ description: e.description, amount: e.amount, currency: e.currency });
+        }
+        return;
+      }
+      if (!participants.length) return;
       participants.forEach(function (n) { people[n] = true; });
       people[e.paidBy] = true;
       var rate = e.currency === trip.budgetCurrency ? 1 : (trip.rates[e.currency] > 0 ? trip.rates[e.currency] : 0);
-      var bucket = rate ? balances : (foreign[e.currency] = foreign[e.currency] || {});
+      var bucket = rate ? balances : (foreign[e.currency] = foreign[e.currency] || Object.create(null));
       var scale = rate ? balanceScale : Math.pow(10, currencyExponent(e.currency));
       if (!rate) foreignScales[e.currency] = scale;
       var totalCents = Math.round(e.amount * (rate || 1) * scale);
@@ -447,7 +611,8 @@
     });
     return { currency: trip.budgetCurrency, balances: balanceList,
       settlements: settle(balances, balanceScale), foreign: foreignList,
-      hasSplit: balanceList.length > 1 || foreignList.length > 0 };
+      unassigned: unassigned,
+      hasSplit: balanceList.length > 1 || foreignList.length > 0 || unassigned.length > 0 };
   }
   function expenseReportText(trip) {
     var s = expenseSummary(trip), split = expenseSplit(trip);
@@ -475,7 +640,13 @@
       lines.push("", "Equal-split balances (" + split.currency + ", positive = should receive):");
       split.balances.forEach(function (b) { lines.push("  " + b.name + ": " + formatMoney(b.balance, split.currency)); });
       lines.push("Suggested settlements:");
-      if (!split.settlements.length) lines.push("  Everyone is settled.");
+      if (!split.settlements.length && !split.unassigned.length) lines.push("  Everyone is settled.");
+      if (split.unassigned.length) {
+        lines.push("  Not settled (no Paid by, excluded from settlements):");
+        split.unassigned.forEach(function (u) {
+          lines.push("    " + u.description + " (" + formatMoney(u.amount, u.currency) + ")");
+        });
+      }
       split.settlements.forEach(function (m) {
         lines.push("  " + m.from + " pays " + m.to + " " + formatMoney(m.amount, split.currency)); });
       split.foreign.forEach(function (f) {
@@ -534,9 +705,10 @@
   }
   function itineraryWarnings(trip) {
     var warnings = [];
-    var timed = sortedItinerary(trip).map(function (i) { return { item: i, span: itemSpan(i) }; })
-      .filter(function (x) { return x.span && x.item.endTime; })
+    var allTimed = sortedItinerary(trip).map(function (i) { return { item: i, span: itemSpan(i) }; })
+      .filter(function (x) { return x.span; })
       .sort(function (a, b) { return a.span.start - b.span.start; });
+    var timed = allTimed.filter(function (x) { return x.item.endTime; });
     for (var i = 0; i < timed.length; i++) {
       for (var j = i + 1; j < timed.length; j++) {
         if (timed[j].span.start >= timed[i].span.end) break;
@@ -546,13 +718,40 @@
           message: "\u201C" + timed[i].item.title + "\u201D overlaps \u201C" + timed[j].item.title + "\u201D" });
       }
     }
-    for (var k = 1; k < timed.length; k++) {
-      var gap = timed[k].span.start - timed[k - 1].span.end;
-      if (gap >= 0 && gap < 45) {
-        warnings.push({ kind: "tight", date: timed[k].item.date, gapMinutes: gap,
-          a: timed[k - 1].item.title, b: timed[k].item.title,
-          message: "Only " + gap + " min between \u201C" + timed[k - 1].item.title +
-            "\u201D and \u201C" + timed[k].item.title + "\u201D \u2014 check transfer time" });
+    /* An end-less timed item inside another item's span is still a clash:
+       it was previously skipped entirely because it has no end time. */
+    sortedItinerary(trip).forEach(function (item) {
+      if (warnings.length >= 50 || !item.date || !item.time || item.endTime) return;
+      var point = dayNumber(item.date) * 1440 + minutesOf(item.time);
+      timed.forEach(function (x) {
+        if (warnings.length >= 50) return;
+        if (x.span.start <= point && point < x.span.end) {
+          warnings.push({ kind: "overlap", date: item.date,
+            a: x.item.title, b: item.title,
+            message: "\u201C" + x.item.title + "\u201D overlaps \u201C" + item.title + "\u201D" });
+        }
+      });
+    });
+    /* Successors include end-less timed items: a train with no end time
+       20 minutes after a flight lands is still a tight transfer. Only
+       items with an end time can be the predecessor (their end is known). */
+    for (var k = 0; k < allTimed.length && warnings.length < 50; k++) {
+      /* The tight predecessor is the item ending latest at or before this
+         start, not merely the previous item by start time: an overlapping
+         item in between must not hide a short transfer from an earlier one. */
+      var prev = null;
+      for (var m = 0; m < timed.length; m++) {
+        if (timed[m].item !== allTimed[k].item &&
+            timed[m].span.end <= allTimed[k].span.start &&
+            (!prev || timed[m].span.end > prev.span.end)) prev = timed[m];
+      }
+      if (!prev) continue;
+      var gap = allTimed[k].span.start - prev.span.end;
+      if (gap < 45) {
+        warnings.push({ kind: "tight", date: allTimed[k].item.date, gapMinutes: gap,
+          a: prev.item.title, b: allTimed[k].item.title,
+          message: "Only " + gap + " min between \u201C" + prev.item.title +
+            "\u201D and \u201C" + allTimed[k].item.title + "\u201D \u2014 check transfer time" });
       }
     }
     sortedItinerary(trip).forEach(function (item) {
@@ -568,18 +767,54 @@
   function itineraryConflicts(trip) {
     return itineraryWarnings(trip).filter(function (w) { return w.kind === "overlap"; });
   }
+  /* Wall-clock "HH:MM" now in a given IANA timezone. */
+  function timeInTimeZone(tz, now) {
+    var d = now ? new Date(now) : new Date();
+    if (!isValidTimeZone(tz)) return d.toISOString().slice(11, 16);
+    var fmt = cachedFormatter("time:" + tz, function () {
+      return new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23",
+        hour: "2-digit", minute: "2-digit" });
+    });
+    var parts = fmt.formatToParts(d);
+    var m = {};
+    parts.forEach(function (p) { m[p.type] = p.value; });
+    return (m.hour === "24" ? "00" : m.hour) + ":" + m.minute;
+  }
   /* Today at the destination plus the next upcoming items, by destination clock. */
   function todayAndNext(trip, now) {
     var today = todayInTimeZone(trip.timezone, now);
+    var nowTime = timeInTimeZone(trip.timezone, now);
     var items = sortedItinerary(trip);
-    var todayItems = items.filter(function (i) { return i.date === today; });
-    var upcoming = items.filter(function (i) { return i.date && i.date >= today && !i.done; });
+    var nowAbs = dayNumber(today) * 1440 + minutesOf(nowTime);
+    /* An overnight item that started yesterday and is still running after
+       midnight belongs to today/next until it ends, not to yesterday. */
+    function inProgress(i) {
+      var span = i.endTime ? itemSpan(i) : null;
+      return !!(span && span.start <= nowAbs && nowAbs < span.end);
+    }
+    var todayItems = items.filter(function (i) {
+      return i.date === today || inProgress(i);
+    });
+    /* Items earlier today are not "next": compare the destination wall
+       time. An item still running (including overnight) stays listed. */
+    var upcoming = items.filter(function (i) {
+      if (!i.date || i.done) return false;
+      if (i.date < today) return inProgress(i);
+      if (i.date > today || !i.time) return true;
+      if (i.endTime) return i.endTime <= i.time || i.endTime > nowTime;
+      return i.time >= nowTime;
+    });
     return { today: today, todayItems: todayItems, next: upcoming.slice(0, 5),
       nextItem: upcoming[0] || null };
   }
   function bookingNights(booking) {
     var d = daysBetween(booking.startDate, booking.endDate);
-    return d === null || d < 0 ? null : d;
+    if (d === null || d < 0) return null;
+    /* Same-day overnight booking (ends at or before its start time) spans
+       one night, matching the calendar export. */
+    if (d === 0 && booking.startTime && booking.endTime &&
+        booking.endTime <= booking.startTime) return 1;
+    return d;
   }
   function documentWarnings(trip) {
     var warnings = [];
@@ -638,7 +873,7 @@
   function applyPackingTemplate(trip, templateName) {
     var rows = PACKING_TEMPLATES[templateName];
     if (!rows) return 0;
-    var existing = {};
+    var existing = Object.create(null);
     trip.packing.forEach(function (p) { existing[p.name.toLowerCase()] = true; });
     var added = 0;
     rows.forEach(function (r) {
@@ -653,7 +888,7 @@
     /* Neutralize spreadsheet formula injection (including behind leading
        whitespace), but keep plain signed numbers as numbers. */
     var plainNumber = /^ *[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(s);
-    if (!plainNumber && /^[\t\r ]*[=+\-@\t\r]/.test(s)) s = "'" + s;
+    if (!plainNumber && /^[\s\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]*[=+\-@\t\r]/.test(s)) s = "'" + s;
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function expensesCsv(trip) {
@@ -678,10 +913,18 @@
     return d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
   }
   function foldIcsLine(line) {
-    /* RFC 5545: fold long lines at 75 octets with CRLF + single space. */
-    var out = [], rest = line;
-    while (rest.length > 73) { out.push(rest.slice(0, 73)); rest = " " + rest.slice(73); }
-    out.push(rest);
+    /* RFC 5545: fold at 75 OCTETS (not characters), never splitting a
+       multi-byte character; continuation lines start with one space. */
+    function octetLen(cp) { return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; }
+    var out = [], cur = "", curBytes = 0;
+    for (var i = 0; i < line.length;) {
+      var cp = line.codePointAt(i);
+      var ch = String.fromCodePoint(cp);
+      var n = octetLen(cp);
+      if (curBytes + n > 75) { out.push(cur); cur = " "; curBytes = 1; }
+      cur += ch; curBytes += n; i += ch.length;
+    }
+    out.push(cur);
     return out;
   }
   function itineraryIcs(trip, stamp) {
@@ -695,13 +938,19 @@
            in every calendar client, with no VTIMEZONE block required. */
         var startUtc = zonedTimeToUtc(date, time, trip.timezone);
         var eDate = endDate || date, eTime = endTime || time;
-        if (!endDate && endTime && endTime <= time) eDate = addDays(date, 1);
+        /* Overnight: an end time at or before the start on the same day
+           (or with no end date) means it ends the next day, e.g. a red-eye
+           booking stored with endDate equal to its start date. */
+        if ((!endDate || endDate === date) && endTime && endTime <= time) eDate = addDays(date, 1);
         var endUtc = zonedTimeToUtc(eDate, eTime, trip.timezone);
         if (endUtc <= startUtc) endUtc = new Date(startUtc.getTime() + 3600000);
         lines.push("DTSTART:" + icsUtc(startUtc), "DTEND:" + icsUtc(endUtc));
       } else {
         lines.push("DTSTART;VALUE=DATE:" + date.replace(/-/g, ""));
-        var last = endDate && endDate > date ? endDate : addDays(date, 1);
+        /* DTEND for all-day events is exclusive: it must be the day AFTER
+           the last day shown (e.g. the check-out date), or calendars omit
+           that final day. */
+        var last = endDate && endDate > date ? addDays(endDate, 1) : addDays(date, 1);
         lines.push("DTEND;VALUE=DATE:" + last.replace(/-/g, ""));
       }
       lines.push("SUMMARY:" + icsEscape(summary));
@@ -727,7 +976,17 @@
     return JSON.stringify({ app: "TravelForge", version: VERSION, exportedAt: new Date().toISOString(),
       trips: state.trips, settings: state.settings });
   }
+  /* Export/import cap alignment: a maximum-size state serializes well past
+     the import cap, so callers must warn instead of silently writing a
+     backup this app would refuse to import back. */
+  function backupExportInfo(state) {
+    var text = exportState(state);
+    var bytes = utf8ByteLength(text);
+    return { text: text, bytes: bytes, limitBytes: BACKUP_IMPORT_LIMIT_BYTES,
+      importable: bytes <= BACKUP_IMPORT_LIMIT_BYTES };
+  }
   function validateTripInput(input) {
+    if (!isObj(input)) input = {};
     var errors = [];
     if (!str(input.title, 120)) errors.push("Trip title is required.");
     if (input.startDate && !isValidDate(input.startDate)) errors.push("Start date is not a real calendar date.");
@@ -789,6 +1048,8 @@
     addDays: addDays, daysBetween: daysBetween, tripDays: tripDays, countdown: countdown,
     currency: currency, formatMoney: formatMoney, safeUrl: safeUrl, emptyState: emptyState,
     sanitizeState: sanitizeState, sanitizeTrip: sanitizeTrip, parseImport: parseImport,
+    parseImportDetailed: parseImportDetailed,
+    importLimitReport: importLimitReport,
     expenseSummary: expenseSummary, packingProgress: packingProgress, sortedItinerary: sortedItinerary,
     itineraryByDay: itineraryByDay, itineraryConflicts: itineraryConflicts,
     itineraryWarnings: itineraryWarnings, itemSpan: itemSpan, todayAndNext: todayAndNext,
@@ -796,7 +1057,8 @@
     expenseReportText: expenseReportText, currencyExponent: currencyExponent, importPreview: importPreview, bookingNights: bookingNights,
     documentWarnings: documentWarnings, tripStatus: tripStatus, searchTrips: searchTrips,
     applyPackingTemplate: applyPackingTemplate, expensesCsv: expensesCsv, itineraryCsv: itineraryCsv,
-    itineraryIcs: itineraryIcs, exportState: exportState, validateTripInput: validateTripInput,
+    itineraryIcs: itineraryIcs, exportState: exportState, backupExportInfo: backupExportInfo,
+    BACKUP_IMPORT_LIMIT_BYTES: BACKUP_IMPORT_LIMIT_BYTES, validateTripInput: validateTripInput,
     sampleState: sampleState, FREE_FEATURES: FREE_FEATURES, PRO_FEATURES: PRO_FEATURES,
     validateLicenseKey: validateLicenseKey, defaultProState: defaultProState,
     sanitizePro: sanitizePro, entitlementsFor: entitlementsFor

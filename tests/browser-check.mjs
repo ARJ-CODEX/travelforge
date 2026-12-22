@@ -7,8 +7,9 @@ import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, extname } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript",
   ".json": "application/json", ".webmanifest": "application/manifest+json",
   ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".md": "text/markdown" };
@@ -480,7 +481,7 @@ try {
     return keys.join(',') + ' app:' + hasApp + ' icon:' + hasIcon;
   })()`);
   console.log("service worker " + swState);
-  check("service worker caches shell and icons", String(swState).includes("travelforge-v7") &&
+  check("service worker caches shell and icons", String(swState).includes("travelforge-v8") &&
     String(swState).includes("app:true") && String(swState).includes("icon:true"));
   await send("Network.emulateNetworkConditions",
     { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });

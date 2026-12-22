@@ -4,9 +4,13 @@
 "use strict";
 const { app, BrowserWindow, shell } = require("electron");
 const path = require("path");
+const fs = require("fs");
 const { pathToFileURL } = require("url");
 
-const APP_ROOT = path.join(__dirname, "..");
+/* Packaged: shared files sit beside main.js inside the asar.
+   Development: they sit in the parent folder. */
+const APP_ROOT = fs.existsSync(path.join(__dirname, "index.html"))
+  ? __dirname : path.join(__dirname, "..");
 const INDEX_URL = pathToFileURL(path.join(APP_ROOT, "index.html")).href;
 let mainWindow = null;
 
@@ -47,21 +51,31 @@ function createWindow() {
      with a warning when unsaved work or a running operation would be lost. */
   {
     const w = mainWindow;
-    let allowClose = false, exitPromptOpen = false;
+    let allowClose = false, exitPromptOpen = false, exitCheckFailed = false;
     w.on("close", (event) => {
       if (allowClose) return;
       event.preventDefault();
       if (exitPromptOpen) return;
       exitPromptOpen = true;
       w.webContents.executeJavaScript(
-        "window.__arjRequestExit ? window.__arjRequestExit() : true")
+        "window.__arjRequestExit ? window.__arjRequestExit() : null")
         .then((ok) => {
           exitPromptOpen = false;
           if (ok) { allowClose = true; if (!w.isDestroyed()) w.close(); }
+          else if (ok === null) {
+            /* Exit hook missing (renderer broke before defining it): fail
+               closed once, but a second close attempt still exits instead
+               of trapping the window forever on a false resolve. */
+            if (exitCheckFailed) { allowClose = true; if (!w.isDestroyed()) w.close(); }
+            else exitCheckFailed = true;
+          }
         })
         .catch(() => {
-          exitPromptOpen = false; allowClose = true;
-          if (!w.isDestroyed()) w.close();
+          /* Fail closed once so unsaved work is not lost silently if the
+             renderer check breaks; a second close attempt still exits. */
+          exitPromptOpen = false;
+          if (exitCheckFailed) { allowClose = true; if (!w.isDestroyed()) w.close(); }
+          else exitCheckFailed = true;
         });
     });
     w.webContents.on("will-prevent-unload", (event) => {
@@ -85,9 +99,9 @@ if (!gotLock) {
   });
   app.whenReady().then(createWindow);
   app.on("window-all-closed", () => app.quit());
-  app.on("before-quit", () => {
-    /* No child processes, workers, timers, or connections are created by this shell,
-       so quitting leaves nothing behind. */
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.removeAllListeners();
-  });
+  /* No before-quit handler: app.quit() (Ctrl+Q, Quit menu, session end)
+     must still pass through the window close guard above so Stay/Exit is
+     asked first. Removing window listeners here would silently bypass it.
+     This shell creates no child processes, workers, timers, or connections,
+     so quitting leaves nothing behind. */
 }

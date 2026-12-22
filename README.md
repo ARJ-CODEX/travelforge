@@ -13,11 +13,11 @@ Plan the whole journey in one place: day-by-day itinerary timeline, bookings wit
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.1 (2026-12-17)
+**Current version:** 1.1.2 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.1`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.2`)
 
-Version 1.1.1 is a native Android release by A.R.J. Download `TravelForge-1.1.1-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.2 is a native Android release by A.R.J. Download `TravelForge-1.1.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -40,7 +40,7 @@ Back inside TravelForge works immediately: it closes the open panel, sheet, or v
 3. Tap **Install**, then open TravelForge from the home screen. The suitcase-and-compass icon, with its dotted route and red location pin, remains complete under circle, squircle, and rounded-square launcher masks.
 4. TravelForge works fully offline after installation.
 
-The debug APK is unsigned for store distribution; it installs directly on a device. A signed release build requires the owner's signing key.
+The CI workflow builds an unsigned debug test APK (with SHA256SUMS) only; the signed release APK above is built and published by A.R.J with the owner signing key, which is never stored in this repository.
 
 ### Windows (installer or portable)
 
@@ -65,7 +65,7 @@ Your trips are stored locally per device. Export a backup from **Data & settings
 - **Clear first run** — welcome with three first steps, labeled sample trip, one primary action per empty state, required fields marked, optional trip details under "More options", item counts on trip tabs.
 - **Navigation and accessibility** — Back (shown whenever a previous view exists)/Close/Escape and Android/browser back, unsaved-change confirmation, keyboard support, visible focus, reduced-motion support, large touch targets.
 - **Private by design** — no account, tracking, advertising, or network sync. Data stays on the device.
-- **Free and complete; Pro planned** — every current feature is free with no time limit. The **Pro & support** view shows the current plan, planned Pro extras (advanced reports, custom packing templates, trip sharing, optional encrypted sync), and license-key entry with on-device format/checksum validation (only the last 4 characters are stored; Pro activates only after verification). Sponsor links and a crypto payment gateway are placeholders until published by A.R.J — no wallet address or checkout is in the app yet.
+- **Free and complete; Pro planned** — every current feature is free with no time limit, up to 200 trips and 2,000 items per list on the device. The **Pro & support** view shows the current plan, planned Pro extras (advanced reports, custom packing templates, trip sharing, optional encrypted sync), and license-key entry with on-device format/checksum validation (only the last 4 characters are stored; Pro activates only after verification). Sponsor links and a crypto payment gateway are placeholders until published by A.R.J — no wallet address or checkout is in the app yet.
 
 ## Build from source
 
@@ -76,10 +76,16 @@ The Android and Windows apps share one interface implementation; the deliverable
 node --test tests/*.test.mjs
 
 # Android APK (requires Node 22, Java 21, Android SDK)
-cd mobile && npm install && npm run sync && cd android && ./gradlew assembleDebug
+# The android/ project is generated, not committed: create it first, sync,
+# then apply the TravelForge Android patch (permissions, backup rules,
+# version stamps) exactly as CI does.
+cd mobile && npm ci && node scripts/stage-web.mjs
+[ -d android ] || npx cap add android
+npx cap sync android && node scripts/patch-android.mjs
+cd android && ./gradlew assembleDebug
 
 # Windows installer + portable (requires Node 22, run on Windows)
-cd desktop && npm install && npm run dist:win
+cd desktop && npm ci && npm run dist:win
 ```
 
 GitHub Actions workflows in `.github/workflows/` build the Android APK (`android.yml`) and the Windows installer + portable executable (`windows.yml`) on demand and on version tags.

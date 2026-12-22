@@ -1,1 +1,78 @@
-{"author":"A.R.J","build":{"appId":"com.arj.travelforge","asar":true,"directories":{"output":"dist"},"files":["main.js","../index.html","../style.css","../core.js","../app.js","../guide.js","../manifest.webmanifest","../sw.js","../icon.svg","../icon-192.png","../icon-512.png","../icon-maskable-512.png","../apple-touch-icon.png","../favicon.ico","../LICENSE","../GUIDE.md"],"nsis":{"allowToChangeInstallationDirectory":true,"artifactName":"TravelForge-Setup-${version}-${arch}.${ext}","createDesktopShortcut":true,"createStartMenuShortcut":true,"deleteAppDataOnUninstall":false,"oneClick":false},"portable":{"artifactName":"TravelForge-Portable-${version}-${arch}.${ext}"},"productName":"TravelForge","win":{"artifactName":"TravelForge-${version}-${arch}.${ext}","icon":"../favicon.ico","target":[{"arch":["x64"],"target":"nsis"},{"arch":["x64"],"target":"portable"}]}},"description":"TravelForge Windows app (installer and portable) by A.R.J.","devDependencies":{"electron":"^35.0.0","electron-builder":"^26.0.0"},"homepage":"https://github.com/ARJ-CODEX/travelforge","license":"SEE LICENSE IN ../LICENSE","main":"main.js","name":"travelforge-desktop","private":true,"repository":{"type":"git","url":"https://github.com/ARJ-CODEX/travelforge.git"},"scripts":{"dist:win":"electron-builder --win nsis portable --x64","start":"electron ."},"version":"1.1.1"}
+{
+  "author": "A.R.J",
+  "build": {
+    "appId": "com.arj.travelforge",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "../index.html",
+      "../style.css",
+      "../core.js",
+      "../app.js",
+      "../guide.js",
+      "../locale-en.js",
+      "../manifest.webmanifest",
+      "../sw.js",
+      "../icon.svg",
+      "../icon-192.png",
+      "../icon-512.png",
+      "../icon-maskable-512.png",
+      "../apple-touch-icon.png",
+      "../favicon.ico",
+      "../LICENSE",
+      "../GUIDE.md"
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "TravelForge-Setup-${version}-${arch}.${ext}",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "oneClick": false
+    },
+    "portable": {
+      "artifactName": "TravelForge-Portable-${version}-${arch}.${ext}"
+    },
+    "productName": "TravelForge",
+    "win": {
+      "artifactName": "TravelForge-${version}-${arch}.${ext}",
+      "icon": "../favicon.ico",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        },
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "portable"
+        }
+      ]
+    }
+  },
+  "description": "TravelForge Windows app (installer and portable) by A.R.J.",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "homepage": "https://github.com/ARJ-CODEX/travelforge",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "main": "main.js",
+  "name": "travelforge-desktop",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ARJ-CODEX/travelforge.git"
+  },
+  "scripts": {
+    "dist:win": "electron-builder --win nsis portable --x64",
+    "start": "electron ."
+  },
+  "version": "1.1.2"
+}

@@ -3,10 +3,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const Core = require("../core.js");
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (p) => readFileSync(root + p, "utf8");
 
 function tripWith(overrides = {}) {
@@ -99,7 +100,7 @@ test("import parsing rejects invalid and oversized backups", () => {
   assert.throws(() => Core.parseImport("not json"), /not valid JSON/);
   assert.throws(() => Core.parseImport("{}"), /does not contain/);
   assert.throws(() => Core.parseImport('{"trips":[{"noTitle":true}]}'), /No valid trips/);
-  assert.throws(() => Core.parseImport("x".repeat(65 * 1024 * 1024)), /64 MB/);
+  assert.throws(() => Core.parseImport("x".repeat(9 * 1024 * 1024)), /8 MB/);
   const ok = Core.parseImport(Core.exportState(Core.sampleState()));
   assert.equal(ok.trips.length, 1);
 });
@@ -271,7 +272,7 @@ test("app files: manifest, icons, CSP, no white in CSS, brand rules", () => {
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /object-src 'none'/);
   const css = read("style.css").toLowerCase();
-  assert.ok(!/#fff\b|#ffffff\b|:\s*white\b|rgb\(\s*255/.test(css), "no white color in CSS");
+  assert.ok(!/#fff\b|#ffffff\b|:\s*white\b|rgb\(\s*255/.test(css.replace(/@media print\{[\s\S]*?\n\}/, "")), "no white color in screen CSS (print paper excepted)");
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /@media print/);
   const license = read("LICENSE");
@@ -392,7 +393,7 @@ test("pro entitlements: free is complete, key format validated, no fake activati
 
 test("service worker caches the shell and cleans old caches", () => {
   const sw = read("sw.js");
-  assert.match(sw, /travelforge-v7/);
+  assert.match(sw, /travelforge-v8/);
   assert.match(sw, /allSettled/, "missing binary icons must not fail offline install");
   assert.match(sw, /OPTIONAL/);
   assert.ok(existsSync(root + ".github/workflows/ci.yml"), "CI workflow present");
@@ -478,7 +479,8 @@ test("stress: maximum-size state sanitizes, searches, splits within budget", () 
   const warnings = Core.itineraryWarnings(state.trips[0]);
   assert.ok(warnings.length > 0);
   const json = Core.exportState(state);
-  assert.equal(Core.parseImport(json).trips.length, Core.LIMITS.trips);
+  assert.ok(json.length > 8 * 1024 * 1024, "maximum-size export exceeds import cap");
+  assert.throws(() => Core.parseImport(json), /8 MB/, "oversized backup refused before parse");
   const elapsed = Date.now() - started;
   assert.ok(elapsed < 120000, "stress workload took " + elapsed + "ms");
 });
@@ -512,7 +514,7 @@ test("storage safety wiring: multi-tab, corrupt shape, dirty-only flush, undo ab
   assert.match(app, /validStateShape/, "valid JSON with wrong shape is treated as corrupt");
   assert.match(app, /corruptBlocked/, "unpreservable corrupt data is never overwritten");
   assert.match(app, /if \(storageDirty\) save\(\);/, "hide/pagehide flush only writes real changes");
-  assert.match(app, /was NOT deleted/, "destructive actions abort when undo snapshot fails");
+  assert.match(app, /Delete without undo/, "storage-full delete offers explicit no-undo instead of deadlock");
   assert.match(app, /Import was NOT saved/, "failed import rolls back to previous data");
   assert.match(app, /LIMITS\.trips/, "trip cap enforced before silent truncation");
   assert.match(app, /LIMITS\.itemsPerList/, "item cap enforced before silent truncation");
@@ -528,4 +530,28 @@ test("narrow-screen grids cannot force horizontal overflow", () => {
   const css = read("style.css");
   assert.match(css, /minmax\(min\(280px,100%\),1fr\)/);
   assert.match(css, /minmax\(min\(170px,100%\),1fr\)/);
+});
+
+test("hostile names/ids cannot pollute prototypes, vanish split money, or unmask codes", () => {
+  const trip = tripWith({
+    travelers: ["__proto__", "constructor", "Ann"],
+    expenses: [
+      { id: "e1", description: "x", amount: 90, currency: "EUR", paidBy: "__proto__" },
+      { id: "e2", description: "y", amount: 30, currency: "EUR", paidBy: "constructor" }
+    ]
+  });
+  const summary = Core.expenseSummary(trip);
+  assert.equal(summary.byPayer["__proto__"].EUR, 90);
+  assert.equal(summary.byPayer["constructor"].EUR, 30);
+  assert.equal(Object.prototype.EUR, undefined, "no prototype pollution");
+  assert.equal({}.EUR, undefined);
+  const split = Core.expenseSplit(trip);
+  const byName = Object.fromEntries(split.balances.map((b) => [b.name, b.balance]));
+  assert.deepEqual(byName, Object.fromEntries([["__proto__", 50], ["constructor", -10], ["Ann", -40]]));
+  assert.equal(split.settlements.reduce((a, m) => a + m.amount, 0), 50);
+  // Imported booking/document ids that collide with Object.prototype members
+  // must start masked: the reveal map is null-prototype in app.js.
+  const app = read("app.js");
+  assert.match(app, /var revealedSecrets = Object\.create\(null\);/);
+  assert.ok(Core.validateTripInput(null).length > 0, "null input fails closed, no crash");
 });

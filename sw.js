@@ -1,9 +1,9 @@
 /* TravelForge offline cache by A.R.J. Cache-first for the app shell; no network data is fetched. */
 "use strict";
-var CACHE = "travelforge-v7";
+var CACHE = "travelforge-v8";
 var ASSETS = [
   "./", "./index.html", "./style.css", "./core.js", "./guide.js", "./app.js",
-  "./manifest.webmanifest"
+  "./manifest.webmanifest", "./locale-en.js"
 ];
 /* Icons are optional: one missing binary must not fail the whole offline
    install (cache.addAll is all-or-nothing). */

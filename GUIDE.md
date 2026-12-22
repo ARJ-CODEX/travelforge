@@ -5,11 +5,11 @@ TravelForge by A.R.J is an installable offline trip planner for Android and Wind
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.1 (2026-12-17)
+**Current version:** 1.1.2 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.1`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.2`)
 
-Version 1.1.1 is a native Android release by A.R.J. Download `TravelForge-1.1.1-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.2 is a native Android release by A.R.J. Download `TravelForge-1.1.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -75,7 +75,7 @@ The **Trips** view searches titles, destinations, travelers, itinerary items, bo
 In **Data & settings**:
 
 - **Export backup (JSON)** — a complete backup of every trip and setting.
-- **Import backup** — shows a preview listing every trip in the file (title, destination, dates, item counts) before anything changes. Confirming keeps your current data as an undo snapshot, then replaces it; use **Undo** in the message after import, or **Restore undo snapshot** in Data & settings, to go back. Deleting a trip, an item, or all data is undoable the same way. Imported files are validated strictly: invalid dates, unsafe links, oversized files, and hostile entries are rejected or cleaned, never executed. Maximum backup size is 64 MB.
+- **Import backup** — shows a preview listing every trip in the file (title, destination, dates, item counts) before anything changes. Confirming keeps your current data as an undo snapshot, then replaces it; use **Undo** in the message after import, or **Restore undo snapshot** in Data & settings, to go back. Deleting a trip, an item, or all data is undoable the same way. Imported files are validated strictly: invalid dates, unsafe links, oversized files, and hostile entries are rejected or cleaned, never executed. Maximum backup size is 8 MB.
 - **Expenses CSV / Itinerary CSV / Calendar (.ics)** — per-trip exports. CSV cells are protected against spreadsheet formula injection.
 - **Print summary** — a clean printable trip summary (itinerary, bookings, expense totals, packing, places).
 
@@ -93,14 +93,14 @@ The **Back** button appears whenever there is a previous view to return to (it i
 
 - **Dates or countdown look wrong:** check the trip timezone in Edit trip.
 - **Budget total seems incomplete:** look for currencies listed as not converted and add exchange rates.
-- **Import fails:** confirm the file is a TravelForge JSON backup under 64 MB.
+- **Import fails:** confirm the file is a TravelForge JSON backup under 8 MB.
 - **Storage full:** TravelForge tells you when a change could not be saved (it never pretends a failed save succeeded). Export a backup, then delete old trips. If saved data ever becomes unreadable, the original is preserved on the device and the app tells you instead of silently discarding it.
 - **Windows SmartScreen warning:** the build is unsigned; only continue for builds obtained from the owner.
 - **Android blocks the APK:** allow installation from the download source in Android settings, then retry.
 
 ## 14. Pro, license key, and support
 
-TravelForge **Free is complete**: unlimited trips, itinerary, bookings, documents, expenses, packing, places, notes, search, backup, export, and print — no account, no ads, no time limit. Nothing in the free app will be taken away.
+TravelForge **Free is complete**: trips, itinerary, bookings, documents, expenses, packing, places, notes, search, backup, export, and print — no account, no ads, no time limit, up to 200 trips and 2,000 items per list on this device. Nothing in the free app will be taken away.
 
 The **Pro & support** view shows your current plan and the planned **TravelForge Pro** extras: advanced budget reports, a custom packing template library, trip sharing packs, and optional end-to-end encrypted sync. Pro is **not on sale yet** and there is **no checkout in the app**.
 

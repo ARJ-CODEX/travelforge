@@ -53,7 +53,7 @@ Decisions, bugs avoided, tests, and reusable patterns from building TravelForge 
 
 ## Reliability/stress pass (MiniMax hypotheses verified against code)
 
-- A backup the app itself exported could exceed its own import size limit at maximum volume: exports are now compact JSON and the import cap is 64 MB. Local storage quotas still bound real data far below the structural caps, so failed saves are reported honestly and never followed by a false success toast.
+- A backup the app itself exported could exceed its own import size limit at maximum volume: exports are now compact JSON, the import cap is 8 MB (counted in file bytes), and exporting a backup larger than that cap warns first instead of silently writing a file the app would refuse to import back. Local storage quotas still bound real data far below the structural caps, so failed saves are reported honestly and never followed by a false success toast.
 - Restore/delete safety: import previews every trip and keeps current data as a restorable undo snapshot before replacing anything; trip/item/all-data deletion is undoable; unreadable saved data is preserved under a separate key instead of silently reseeded.
 - Calendar export without a VTIMEZONE block is unreliable across clients: destination wall times are converted to UTC instants (DST-correct, overnight-aware), bookings are included, and lines fold per RFC 5545.
 - Expense splitting must respect each currency's minor unit (whole yen for JPY): remainder units are allocated deterministically so shares sum exactly; unconverted currencies keep separate settlements.
@@ -68,7 +68,7 @@ Decisions, bugs avoided, tests, and reusable patterns from building TravelForge 
 
 ## Back law (2026-12-17)
 
-- Root-exit prompt was missing: Android Back / desktop close exited silently (TravelForge trapped the user at root instead). The shipped Android shell is the manual WebView shell in `native-build/build-android-shells.py`, not Capacitor, so Capacitor `backButton` listeners never fire in the APK; the shell now delegates Back to `window.__arjBack()` and the web layer asks Stay/Exit at root, with stronger wording for unsaved data or running operations. Desktop close asks through `window.__arjRequestExit()`.
+- Root-exit prompt was missing: Android Back / desktop close exited silently (TravelForge trapped the user at root instead). This repository's Android build is the Capacitor project under `mobile/` (the `android/` project is generated in CI, then patched by `mobile/scripts/patch-android.mjs`); `app.js` handles both the Capacitor `backButton` listener and `window.__arjBack()` delegation, and the web layer asks Stay/Exit at root, with stronger wording for unsaved data or running operations. Desktop close asks through `window.__arjRequestExit()`.
 - Lesson: verify which native shell actually ships before trusting framework back handlers; test root Back, dirty-form Back, and window close on a real device/desktop before release.
 
 ## Permanent-test audit 2026-12-17 (group A, Android early)

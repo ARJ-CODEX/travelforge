@@ -9,7 +9,7 @@ const root = join(here, "..", "..");
 const www = join(here, "..", "www");
 const files = [
   "index.html", "style.css", "core.js", "app.js", "guide.js",
-  "manifest.webmanifest", "sw.js", "icon.svg", "icon-192.png",
+  "manifest.webmanifest", "locale-en.js", "icon.svg", "icon-192.png",
   "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"
 ];
 if (existsSync(www)) rmSync(www, { recursive: true, force: true });

@@ -6,8 +6,16 @@
   var UNDO_KEY = "travelforge.v1.undo";
   var CORRUPT_KEY = "travelforge.v1.corrupt-backup";
   var saveFailed = false;
+  var saveFailedAt = 0;
+  var unsavedWarning = false;
+  var inFlight = 0;
+  function trackOperation(promise) {
+    inFlight++;
+    return Promise.resolve(promise).then(function (v) { inFlight--; return v; },
+      function (e) { inFlight--; throw e; });
+  }
   var pendingNotice = "";
-  var revealedSecrets = {};
+  var revealedSecrets = Object.create(null);
   var NAV = [
     { name: "dashboard", label: "Dashboard", subtitle: "Your journeys at a glance" },
     { name: "trips", label: "Trips", subtitle: "Plan and open your trips" },
@@ -22,6 +30,19 @@
   var storageDirty = false;
   var corruptBlocked = false;
   var saveConflict = false;
+  /* Bumped whenever the whole state object is replaced (another tab's data
+     adopted, undo/import/delete-all). Modal forms and delete confirmations
+     capture it on open: if it changed, their closures point at detached
+     trips/items and submitting would silently lose the edit, resurrect
+     deleted items, or toast a false success. */
+  var stateEpoch = 0;
+  function staleEpoch(epoch, what) {
+    if (epoch === stateEpoch) return false;
+    render();
+    toast("TravelForge data changed in another tab, so this " + what +
+      " was NOT saved. The latest data is shown; please redo it if still needed.", true);
+    return true;
+  }
   var state = loadState();
   var view = { name: "dashboard", tripId: null, tab: "Overview" };
   var tripQuery = "", tripFilter = "All";
@@ -35,12 +56,110 @@
       (parsed.settings === undefined ||
         (parsed.settings && typeof parsed.settings === "object" && !Array.isArray(parsed.settings)));
   }
+  /* Data written by a newer TravelForge (downgraded app, other tab) must
+     never be sanitized-and-overwritten by this build: unknown fields would
+     be silently dropped. Treat it like unreadable data: preserve + block. */
+  function newerVersionState(parsed) {
+    if (!parsed || typeof parsed !== "object") return false;
+    var v = typeof parsed.version === "number" ? parsed.version
+      : (typeof parsed.version === "string" && /^\d+(\.\d+)?$/.test(parsed.version.trim())
+        ? Number(parsed.version) : NaN);
+    return v > Core.VERSION;
+  }
   function preserveCorrupt(raw) {
+    try {
+      var existing = localStorage.getItem(CORRUPT_KEY);
+      if (existing && existing !== raw) return false; /* never overwrite first quarantine; block + Data UI export/delete, then reload */
+    } catch (e) { /* fall through */ }
     try { localStorage.setItem(CORRUPT_KEY, raw); return true; } catch (e) { /* retry below */ }
     /* The unreadable primary data matters more than the undo snapshot:
        free its space and try once more before giving up. */
     try { localStorage.removeItem(UNDO_KEY); localStorage.setItem(CORRUPT_KEY, raw); return true; }
     catch (e2) { return false; }
+  }
+  var LIST_KEYS = ["itinerary", "bookings", "documents", "expenses", "packing", "places", "notesList"];
+  /* Items sanitizing silently deletes (non-objects, missing required
+     title/provider/name) inside otherwise readable trips. Over-limit lists
+     are reported separately, so counts are capped at the per-list limit. */
+  function droppedItemCount(parsed, sanitized) {
+    var dropped = 0, keptIdx = 0;
+    var rawTrips = parsed.trips.slice(0, Core.LIMITS.trips);
+    for (var i = 0; i < rawTrips.length; i++) {
+      var t = rawTrips[i];
+      if (!t || typeof t !== "object" || Array.isArray(t) || !Core.str(t.title, 120)) continue;
+      var kept = sanitized.trips[keptIdx++];
+      if (!kept) break;
+      LIST_KEYS.forEach(function (k) {
+        var rawLen = Array.isArray(t[k]) ? Math.min(t[k].length, Core.LIMITS.itemsPerList) : 0;
+        if (rawLen > kept[k].length) dropped += rawLen - kept[k].length;
+      });
+    }
+    return dropped;
+  }
+  function inspectRawState(raw) {
+    try {
+      var parsed = JSON.parse(raw);
+      if (!validStateShape(parsed) || newerVersionState(parsed)) return null;
+      var sanitized = Core.sanitizeState(parsed, true);
+      if (parsed.trips.length && !sanitized.trips.length) return null;
+      var overLimit = parsed.trips.length > Core.LIMITS.trips || parsed.trips.some(function (t) {
+        return t && LIST_KEYS
+          .some(function (k) { return Array.isArray(t[k]) && t[k].length > Core.LIMITS.itemsPerList; });
+      });
+      /* Partial corruption: some trips or items unreadable, the rest fine.
+         Sanitizing deletes the bad ones, so without quarantine the next
+         save would silently overwrite the only copy of them. */
+      var droppedTrips = Math.min(parsed.trips.length, Core.LIMITS.trips) - sanitized.trips.length;
+      var droppedItems = droppedItemCount(parsed, sanitized);
+      return { parsed: parsed, sanitized: sanitized, overLimit: overLimit,
+        partialCorrupt: droppedTrips > 0 || droppedItems > 0,
+        droppedTrips: Math.max(0, droppedTrips), droppedItems: droppedItems };
+    } catch (e) { return null; }
+  }
+  /* Deleting the preserved copy must not blindly unlock overwriting: if the
+     primary key still holds unreadable/over-limit data that is not the copy
+     just deleted, preserve it now (the slot is free) or stay blocked. */
+  function deletePreservedCopy(deletedRaw) {
+    /* Another tab may have preserved newer unreadable data since this copy
+       was shown: only delete the exact bytes the user confirmed. */
+    var current = null;
+    try { current = localStorage.getItem(CORRUPT_KEY); } catch (e) {
+      return { ok: false, blocked: corruptBlocked,
+        message: "The preserved copy could not be deleted (storage unavailable)." };
+    }
+    if (current !== null && current !== deletedRaw) {
+      return { ok: false, blocked: corruptBlocked,
+        message: "The preserved copy changed in another tab, so it was not deleted. " +
+          "Review the current preserved copy before deleting it." };
+    }
+    try { localStorage.removeItem(CORRUPT_KEY); } catch (e) { /* verified below */ }
+    var remaining = null, primary = null;
+    try { remaining = localStorage.getItem(CORRUPT_KEY); } catch (e) { remaining = "unknown"; }
+    if (remaining) return { ok: false, blocked: corruptBlocked,
+      message: "The preserved copy could not be deleted (storage unavailable)." };
+    try { primary = localStorage.getItem(STORAGE_KEY); } catch (e) { primary = null; }
+    if (!primary) { corruptBlocked = false;
+      return { ok: true, blocked: false, message: "Preserved unreadable data deleted." }; }
+    if (primary === deletedRaw) { corruptBlocked = true;
+      return { ok: true, blocked: true, message: "Preserved copy deleted, but the same unreadable " +
+        "data is still the main saved data, so TravelForge will not overwrite it. Reload the app " +
+        "to finish recovery." }; }
+    var info = inspectRawState(primary);
+    if (info && !info.overLimit && !info.partialCorrupt) { corruptBlocked = false;
+      return { ok: true, blocked: false, message: "Preserved unreadable data deleted." }; }
+    var preservedNow = preserveCorrupt(primary);
+    corruptBlocked = !preservedNow;
+    return { ok: true, blocked: corruptBlocked, message: preservedNow
+      ? "Preserved copy deleted. The current unreadable saved data was preserved in its place " +
+        "instead of being overwritten."
+      : "Preserved copy deleted, but the current unreadable saved data still could not be " +
+        "preserved, so TravelForge will not overwrite it. Free storage, then reload." };
+  }
+  function replaceTripById(clean) {
+    var idx = state.trips.findIndex(function (t) { return t.id === clean.id; });
+    if (idx < 0) return false;
+    state.trips[idx] = clean;
+    return true;
   }
   function loadState() {
     var raw = null;
@@ -51,6 +170,7 @@
         /* Valid JSON with the wrong shape is still unreadable data: it must
            be preserved and reported, never silently replaced with empty. */
         if (!validStateShape(parsed)) throw new Error("Saved data has an unexpected shape.");
+        if (newerVersionState(parsed)) throw new Error("Saved data was made by a newer TravelForge version.");
         var sanitized = Core.sanitizeState(parsed, true);
         if (parsed.trips.length && !sanitized.trips.length) {
           throw new Error("No readable trips in saved data.");
@@ -61,10 +181,29 @@
             .some(function (k) { return Array.isArray(t[k]) && t[k].length > Core.LIMITS.itemsPerList; });
         });
         if (overLimit) {
-          preserveCorrupt(raw);
-          pendingNotice = "Saved data exceeded TravelForge limits, so only the first " +
-            Core.LIMITS.trips + " trips and " + Core.LIMITS.itemsPerList +
-            " items per list were loaded. The complete original was preserved on this device.";
+          var overLimitPreserved = preserveCorrupt(raw);
+          corruptBlocked = !overLimitPreserved;
+          pendingNotice = overLimitPreserved
+            ? "Saved data exceeded TravelForge limits, so only the first " +
+              Core.LIMITS.trips + " trips and " + Core.LIMITS.itemsPerList +
+              " items per list were loaded. The complete original was preserved on this device."
+            : "Saved data exceeded TravelForge limits and the complete original could not be preserved " +
+              "(storage full or an earlier preserved copy exists). TravelForge will not overwrite it; " +
+              "export or delete the preserved data in Data & settings, free storage, then reload.";
+        } else if (Math.min(parsed.trips.length, Core.LIMITS.trips) > sanitized.trips.length ||
+            droppedItemCount(parsed, sanitized) > 0) {
+          /* Partial corruption: readable trips/items load, unreadable ones
+             would be deleted by sanitizing — preserve the complete original
+             first so the next save cannot silently destroy them. */
+          var partialPreserved = preserveCorrupt(raw);
+          corruptBlocked = !partialPreserved;
+          pendingNotice = partialPreserved
+            ? "Some saved trips or items could not be read and were not loaded. The complete " +
+              "original data was preserved on this device; download it in Data & settings."
+            : "Some saved trips or items could not be read and the complete original could not be " +
+              "preserved (storage full or an earlier preserved copy exists). TravelForge " +
+              "will not overwrite it; export or delete the preserved data in Data & " +
+              "settings, free storage, then reload.";
         }
         return sanitized;
       } catch (e) {
@@ -101,38 +240,124 @@
     return seeded;
   }
   function adoptRemote(raw) {
+    /* Adopting another tab's data re-renders the page, which used to steal
+       focus out of an open modal (render focuses <main> and scrolls to the
+       top) and reset unsaved Settings inputs to the adopted values. Capture
+       that in-progress UI first and restore it after the render; the modal
+       itself stays open and its stale submit is still refused by epoch. */
+    var uiDraft = null;
+    try {
+      var activeEl = document.activeElement;
+      var modalRoot = document.getElementById("modal-root");
+      var currencyEl = document.getElementById("home-currency");
+      var motionEl = null;
+      if (currencyEl && currencyEl.closest) {
+        var card = currencyEl.closest(".card");
+        if (card) motionEl = card.querySelector('input[type="checkbox"]');
+      }
+      uiDraft = {
+        scrollY: window.scrollY || 0,
+        modalFocus: (modalStack.length && activeEl && modalRoot &&
+          modalRoot.contains(activeEl)) ? activeEl : null,
+        settings: (currencyEl && settingsDirty())
+          ? { currency: currencyEl.value,
+              motion: motionEl ? !!motionEl.checked : null,
+              focusCurrency: activeEl === currencyEl }
+          : null
+      };
+    } catch (e) { uiDraft = null; }
+    function renderAdopted() {
+      render();
+      if (!uiDraft) return;
+      try {
+        if (uiDraft.settings) {
+          var c2 = document.getElementById("home-currency");
+          if (c2) {
+            c2.value = uiDraft.settings.currency;
+            if (uiDraft.settings.motion !== null && c2.closest) {
+              var card2 = c2.closest(".card");
+              var m2 = card2 ? card2.querySelector('input[type="checkbox"]') : null;
+              if (m2) m2.checked = uiDraft.settings.motion;
+            }
+            if (uiDraft.settings.focusCurrency && c2.focus) c2.focus({ preventScroll: true });
+          }
+        }
+        if (uiDraft.modalFocus && uiDraft.modalFocus.isConnected !== false &&
+            uiDraft.modalFocus.focus) {
+          uiDraft.modalFocus.focus({ preventScroll: true });
+        }
+        /* Always restore scroll: adopting another tab's data must not
+           jump this tab to the top even with no modal/settings draft. */
+        window.scrollTo(0, uiDraft.scrollY);
+      } catch (e) { /* UI restore is best-effort; adopted data already shown */ }
+    }
     if (raw === null || raw === undefined) {
       state = Core.emptyState();
+      stateEpoch++;
       state.settings.seeded = true;
       lastPersistedRaw = null;
       storageDirty = false;
-      render();
+      /* The primary key is gone, so there is no unreadable original left
+         to protect: a stale corruptBlocked would block every later save
+         until reload even though nothing can be overwritten. */
+      corruptBlocked = false;
+      renderAdopted();
       return true;
     }
-    try {
-      var parsed = JSON.parse(raw);
-      if (!validStateShape(parsed)) throw new Error("shape");
-      state = Core.sanitizeState(parsed, true);
+    var info = inspectRawState(raw);
+    if (!info) {
+      /* Unreadable remote data: preserve it, and if that fails block any
+         later save from overwriting it with this tab's stale state. */
+      var preserved = preserveCorrupt(raw);
+      corruptBlocked = !preserved;
       lastPersistedRaw = raw;
-      storageDirty = false;
-      render();
-      return true;
-    } catch (e) {
-      preserveCorrupt(raw);
-      lastPersistedRaw = raw;
+      toast(preserved
+        ? "TravelForge data in another tab could not be read; it was preserved on this device " +
+          "instead of being overwritten. Reload to recover."
+        : "TravelForge data in another tab could not be read or preserved, so this tab will " +
+          "not overwrite it. Free storage, then reload.", true);
       return false;
     }
+    if (info.overLimit || info.partialCorrupt) {
+      var overPreserved = preserveCorrupt(raw);
+      corruptBlocked = !overPreserved;
+      state = info.sanitized;
+      stateEpoch++;
+      lastPersistedRaw = raw;
+      storageDirty = false;
+      renderAdopted();
+      var reason = info.overLimit ? "exceeded the limits" :
+        info.droppedTrips ? "contained " + info.droppedTrips + " unreadable trip(s)" :
+        "contained " + info.droppedItems + " unreadable item(s)";
+      toast(overPreserved
+        ? "TravelForge data from another tab " + reason + ", so only part was loaded; " +
+          "the complete original was preserved on this device."
+        : "TravelForge data from another tab " + reason + " and the complete original " +
+          "could not be preserved, so this tab will not overwrite it. Free storage, then reload.", true);
+      return true;
+    }
+    state = info.sanitized;
+    stateEpoch++;
+    lastPersistedRaw = raw;
+    storageDirty = false;
+    /* Clean readable data now occupies the primary key, so an earlier
+       corruptBlocked (unreadable/over-limit bytes that could not be
+       preserved) no longer protects anything: leaving it set blocked
+       every later save until reload. Any preserved copy is kept. */
+    corruptBlocked = false;
+    renderAdopted();
+    return true;
   }
   function save() {
     saveConflict = false;
     var serialized = JSON.stringify(state);
     if (serialized === lastPersistedRaw) {
       storageDirty = false;
-      saveFailed = false;
+      saveFailed = false; unsavedWarning = false;
       return true;
     }
     if (corruptBlocked) {
-      saveFailed = true;
+      saveFailed = true; saveFailedAt = Date.now(); unsavedWarning = true;
       storageDirty = true;
       toast("This change was NOT saved: unreadable original data could not be preserved, " +
         "so TravelForge will not overwrite it. Export a backup, free storage, then reload.", true);
@@ -145,7 +370,7 @@
     try { stored = localStorage.getItem(STORAGE_KEY); } catch (e) { stored = undefined; }
     if (stored !== undefined && stored !== lastPersistedRaw && stored !== serialized) {
       saveConflict = true;
-      saveFailed = true;
+      saveFailed = true; saveFailedAt = Date.now(); unsavedWarning = true;
       adoptRemote(stored);
       toast("TravelForge data changed in another tab. The latest data was loaded " +
         "and this change was NOT saved, so nothing was overwritten. Please redo it if still needed.", true);
@@ -155,10 +380,10 @@
       localStorage.setItem(STORAGE_KEY, serialized);
       lastPersistedRaw = serialized;
       storageDirty = false;
-      saveFailed = false;
+      saveFailed = false; unsavedWarning = false;
       return true;
     } catch (e) {
-      saveFailed = true;
+      saveFailed = true; saveFailedAt = Date.now(); unsavedWarning = true;
       storageDirty = true;
       toast("Storage is full or unavailable \u2014 this change was NOT saved. Export a backup from Data & settings, then delete old trips.", true);
       return false;
@@ -182,18 +407,45 @@
      survives a reload; restoring it swaps the snapshot with current data,
      so the undo itself can be undone. */
   function snapshotUndo(label) {
+    var payload = JSON.stringify({ label: label, at: Date.now(), state: state });
+    try { localStorage.setItem(UNDO_KEY, payload); return true; }
+    catch (e) { /* retry below */ }
+    /* Storage-full deadlock guard: freeing the old snapshot first can make
+       room for the new one when the state has grown. If the new snapshot
+       still does not fit, restore the old one instead of losing both. */
+    var previous = null;
+    try { previous = localStorage.getItem(UNDO_KEY); } catch (e0) { /* ignore */ }
     try {
-      localStorage.setItem(UNDO_KEY, JSON.stringify(
-        { label: label, at: Date.now(), state: state }));
+      localStorage.removeItem(UNDO_KEY);
+      localStorage.setItem(UNDO_KEY, payload);
       return true;
-    } catch (e) { return false; }
+    } catch (e2) {
+      if (previous !== null) {
+        try { localStorage.setItem(UNDO_KEY, previous); } catch (e3) { /* best effort */ }
+      }
+      return false;
+    }
+  }
+  /* When even that fails, deleting is how the user frees space, so offer an
+     explicit delete-without-undo instead of blocking deletion forever. */
+  function withUndoOrConfirm(label, epoch, action) {
+    if (snapshotUndo(label)) { action(true); return; }
+    confirmDialog("Delete without undo?",
+      "Storage is full, so an undo snapshot could not be kept. Delete anyway without undo? " +
+      "Export a backup first if you may need this data again.",
+      "Delete without undo", function () {
+        /* The second dialog is another pause: re-check the epoch, or data
+           another tab wrote meanwhile would be deleted without undo. */
+        if (staleEpoch(epoch, "deletion")) return;
+        action(false);
+      });
   }
   function readUndo() {
     try {
       var raw = localStorage.getItem(UNDO_KEY);
       if (!raw) return null;
       var parsed = JSON.parse(raw);
-      if (!parsed || !validStateShape(parsed.state)) return null;
+      if (!parsed || !validStateShape(parsed.state) || newerVersionState(parsed.state)) return null;
       return { label: String(parsed.label || "previous data"), at: parsed.at || 0,
         state: Core.sanitizeState(parsed.state, true) };
     } catch (e) { return null; }
@@ -203,6 +455,7 @@
     if (!undo) { toast("Nothing to undo.", true); return; }
     var current = state;
     state = undo.state;
+    stateEpoch++;
     if (!save()) {
       if (!saveConflict) { state = current; render(); }
       return;
@@ -245,10 +498,15 @@
   function button(label, cls, onClick) {
     return h("button", { type: "button", class: cls || "secondary-button", onclick: onClick }, [label]);
   }
-  function toast(message, isError, actionLabel, actionFn) {
+  function toast(message, isError, actionLabel, actionFn, force) {
     /* A failed save already showed an error; never follow it with a false
-       success message for the same change. */
-    if (!isError && saveFailed) { saveFailed = false; return; }
+       success message for the same change. Callers toast that false success
+       synchronously right after save(), so suppression is limited to a
+       short window: an unrelated success a moment later (or a completed
+       export, which passes force) must not be swallowed. */
+    if (!isError && !force && saveFailed && Date.now() - saveFailedAt < 1000 &&
+        !(actionLabel && actionFn)) { saveFailed = false; return; }
+    if (saveFailed && Date.now() - saveFailedAt >= 1000) saveFailed = false;
     var root = $("toast-root");
     while (root.children.length >= 3) root.firstChild.remove();
     var t = h("div", { class: "toast" + (isError ? " error" : ""), role: "status" }, [message]);
@@ -266,12 +524,27 @@
     if (!value) return "";
     return revealedSecrets[id] ? value : Core.maskSecret(value);
   }
+  /* Reveal/Hide is not navigation: render() would scroll to the top and
+     focus <main>, losing the reader's place in a long bookings list.
+     Re-render in place and refocus the same item's button (matched by id,
+     since every Reveal button shares its aria-label). */
+  function renderKeepingReveal(id) {
+    var scrollY = window.scrollY || 0;
+    render();
+    var again = null;
+    document.querySelectorAll("[data-reveal-id]").forEach(function (el) {
+      if (!again && el.getAttribute("data-reveal-id") === String(id)) again = el;
+    });
+    if (again) again.focus({ preventScroll: true });
+    window.scrollTo(0, scrollY);
+  }
   function revealButton(id) {
     return h("button", { type: "button", class: "small-button",
+      "data-reveal-id": id,
       "aria-label": revealedSecrets[id] ? "Hide code" : "Reveal code",
       onclick: function () {
         if (revealedSecrets[id]) delete revealedSecrets[id]; else revealedSecrets[id] = true;
-        render();
+        renderKeepingReveal(id);
       } }, [revealedSecrets[id] ? "Hide" : "Reveal"]);
   }
   function tripById(id) { return state.trips.find(function (t) { return t.id === id; }) || null; }
@@ -281,7 +554,32 @@
     return new Intl.DateTimeFormat("en-US", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
       .format(new Date(Date.UTC(p[0], p[1] - 1, p[2])));
   }
-  function download(filename, text, type) {
+  function isNative() {
+    return !!(window.Capacitor && window.Capacitor.isNativePlatform &&
+      window.Capacitor.isNativePlatform());
+  }
+  function downloadNow(filename, text, type) {
+    /* Android WebView ignores a[download] blob links: write via Filesystem
+       and hand the file to the share sheet instead. */
+    var plugins = window.Capacitor && window.Capacitor.Plugins;
+    if (isNative() && plugins && plugins.Filesystem && plugins.Share) {
+      /* Resolve true only after the share sheet completes: callers must not
+         toast "exported" before the user actually saves/shares the file. */
+      return plugins.Filesystem.writeFile({ path: filename, data: text,
+        directory: "CACHE", encoding: "utf8" })
+        .then(function (written) {
+          return plugins.Share.share({ title: filename, files: [written.uri] });
+        })
+        .then(function () { return true; })
+        .catch(function (e) {
+          if (e && /cancel/i.test(e.message || "")) {
+            toast("Export cancelled — no file was saved.", true);
+            return false;
+          }
+          toast("Could not save that file on this device.", true);
+          return false;
+        });
+    }
     var blob = new Blob([text], { type: type || "application/json" });
     var url = URL.createObjectURL(blob);
     var a = h("a", { href: url, download: filename });
@@ -289,10 +587,49 @@
     a.click();
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    return Promise.resolve(true);
+  }
+  function download(filename, text, type) { return trackOperation(downloadNow(filename, text, type)); }
+  function exportFile(filename, text, type, successMessage) {
+    download(filename, text, type).then(function (ok) { if (ok) toast(successMessage, false, null, null, true); });
+  }
+  /* The Data-view export select can point at a trip deleted in another tab;
+     exporting it used to throw on null with no message at all. */
+  function exportTripFile(trip, filename, makeText, type, successMessage) {
+    if (!trip) {
+      toast("That trip no longer exists, so nothing was exported. The latest data is shown.", true);
+      render();
+      return false;
+    }
+    exportFile(filename, makeText(trip), type, successMessage);
+    return true;
+  }
+  /* A maximum-size state exports far past the 8 MB import cap; warn before
+     writing a backup this app itself would refuse to import back. */
+  function exportBackup() {
+    var info = Core.backupExportInfo(state);
+    var doExport = function () {
+      exportFile("travelforge-backup.json", info.text, "application/json",
+        "Backup exported. Keep it somewhere private.");
+    };
+    if (info.importable) { doExport(); return; }
+    openModal({
+      title: "This backup is too large to import back",
+      body: h("p", { text: "This backup is about " +
+        (info.bytes / (1024 * 1024)).toFixed(1) + " MB, over the 8 MB import " +
+        "limit, so TravelForge would refuse to import it back. Export anyway " +
+        "for safekeeping, or cancel and delete old trips first so the backup " +
+        "stays importable." }),
+      actions: [
+        { label: "Cancel", cls: "secondary-button" },
+        { label: "Export anyway", cls: "danger-button", onClick: doExport }
+      ]
+    });
   }
 
   /* ---------- Navigation: view stack, browser/Android back, Escape ---------- */
   function navigate(next, replace) {
+    backDuplicateSkip = 0;
     view = next;
     var snapshot = { tf: true, view: view };
     try {
@@ -301,9 +638,42 @@
     } catch (e) { /* history unavailable in some embedded shells */ }
     render();
   }
-  function goBack() {
+  function settingsDirty() {
+    var c = document.getElementById("home-currency");
+    if (!c) return false;
+    var card = c.closest ? c.closest(".card") : null;
+    var m = card ? card.querySelector('input[type="checkbox"]') : null;
+    return c.value.toUpperCase() !== String(state.settings.homeCurrency).toUpperCase() ||
+      !!(m && m.checked !== !!state.settings.reduceMotion);
+  }
+  var settingsBackBypass = false;
+  /* Closing a modal/drawer/settings prompt via Back re-pushes the current
+     view (the pop already moved to the previous entry), leaving a same-view
+     duplicate on top of the original entry. Without this, the next Back
+     press lands on that original entry, re-renders the same view, and
+     appears to do nothing. Armed when such a duplicate is created (or
+     landed on via Forward/Back), the next Back skips the same-view entry
+     automatically; landing on a different view disarms it. */
+  var backDuplicateSkip = 0;
+  function sameView(a, b) {
+    return !!a && !!b && a.name === b.name &&
+      (a.tripId || null) === (b.tripId || null) && (a.tab || null) === (b.tab || null);
+  }
+  function goBack(force) {
     if (modalStack.length) { requestCloseModal(); return; }
-    if (historyDepth > 0) { history.back(); return; }
+    var backdrop = $("drawer-backdrop");
+    if (backdrop && !backdrop.hidden) { closeDrawer(); return; }
+    if (!force && settingsDirty() && window.__arjShowDiscard) {
+      window.__arjShowDiscard(function () { goBack(true); });
+      return;
+    }
+    if (historyDepth > 0) {
+      /* The user already confirmed discarding (force): the resulting
+         popstate must not ask again while the dirty form is still in the
+         DOM — that was the double Discard dialog. */
+      if (force) settingsBackBypass = true;
+      history.back(); return;
+    }
     if (view.name !== "dashboard") navigate({ name: "dashboard", tripId: null, tab: "Overview" }, true);
     else if (window.__arjRequestExit) window.__arjRequestExit();
   }
@@ -311,19 +681,84 @@
     if (historyDepth > 0) historyDepth -= 1;
     if (modalStack.length) {
       /* Back while a dialog is open closes the dialog instead of leaving the view. */
-      history.pushState({ tf: true, view: view }, "");
+      history.pushState({ tf: true, view: view, backDup: true }, "");
       historyDepth += 1;
+      backDuplicateSkip = 1;
       requestCloseModal();
       return;
     }
+    var drawerBackdrop = $("drawer-backdrop");
+    if (drawerBackdrop && !drawerBackdrop.hidden) {
+      history.pushState({ tf: true, view: view, backDup: true }, "");
+      historyDepth += 1;
+      backDuplicateSkip = 1;
+      closeDrawer();
+      return;
+    }
+    if (settingsDirty() && !settingsBackBypass && window.__arjShowDiscard) {
+      history.pushState({ tf: true, view: view, backDup: true }, "");
+      historyDepth += 1;
+      backDuplicateSkip = 1;
+      window.__arjShowDiscard(function () {
+        settingsBackBypass = true;
+        history.back();
+      });
+      return;
+    }
+    if (backDuplicateSkip && historyDepth > 0 && event.state && event.state.tf &&
+        sameView(event.state.view, view)) {
+      /* This Back landed on the original entry for the view already shown
+         (the duplicate created when Back closed the modal is on top of
+         it): skip it in the same press instead of requiring an extra one.
+         The depth guard keeps a same-view root entry from being skipped
+         straight out of the app. settingsBackBypass stays set for the
+         landing popstate so a confirmed settings discard is not asked again. */
+      backDuplicateSkip = 0;
+      try { history.back(); return; } catch (e) { /* fall through to render */ }
+    }
+    settingsBackBypass = false;
+    /* Landing on a marked duplicate (for example Back from a view reached
+       after it) re-arms the skip for the same-view entry beneath it;
+       landing anywhere else disarms it. */
+    backDuplicateSkip = event.state && event.state.backDup ? 1 : 0;
     if (event.state && event.state.tf) { view = event.state.view; render(); }
   });
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
       if (modalStack.length) requestCloseModal();
       else closeDrawer();
+    } else if (event.key === "Tab") {
+      trapModalTab(event);
     }
   });
+  /* Regular modals are aria-modal: Tab must cycle inside the top dialog
+     instead of escaping to the page behind it. Only the wrap points (and
+     focus already outside) are intercepted, so natural tab order, Escape,
+     close buttons, and focus restore on close are unchanged. */
+  function trapModalTab(event) {
+    if (!modalStack.length) return false;
+    var backdrop = modalStack[modalStack.length - 1].backdrop;
+    var focusable = Array.prototype.slice.call(backdrop.querySelectorAll(
+      'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),' +
+      'select:not([disabled]),textarea:not([disabled]),summary,' +
+      '[tabindex]:not([tabindex="-1"])')).filter(function (el) {
+        return !el.disabled &&
+          (!el.getClientRects || el.getClientRects().length > 0);
+      });
+    if (!focusable.length) { event.preventDefault(); return true; }
+    var idx = focusable.indexOf(document.activeElement);
+    if (event.shiftKey && idx <= 0) {
+      event.preventDefault();
+      focusable[focusable.length - 1].focus();
+      return true;
+    }
+    if (!event.shiftKey && (idx < 0 || idx === focusable.length - 1)) {
+      event.preventDefault();
+      focusable[0].focus();
+      return true;
+    }
+    return false;
+  }
   function hookNativeBack() {
     try {
       var cap = window.Capacitor;
@@ -478,6 +913,18 @@
   }
 
   /* ---------- Shared rendering ---------- */
+  function unsavedBanner() {
+    if (!unsavedWarning) return null;
+    var banner = h("div", { class: "notice danger", role: "alert" }, [
+      h("strong", { text: "Your latest change has not been saved. " }),
+      "Storage may be full or unavailable. Retry saving, or export a backup before closing TravelForge.",
+      h("div", { class: "toolbar" }, [
+        button("Retry saving", "primary-button compact", function () { if (save()) render(); else render(); }),
+        button("Export backup", "secondary-button compact", exportBackup)
+      ])
+    ]);
+    return banner;
+  }
   function renderNav() {
     var nav = $("main-nav");
     nav.textContent = "";
@@ -500,6 +947,7 @@
     renderNav();
     var main = $("main");
     main.textContent = "";
+    var banner = unsavedBanner(); if (banner) main.appendChild(banner);
     if (view.name === "dashboard") renderDashboard(main);
     else if (view.name === "trips") renderTrips(main);
     else if (view.name === "trip") renderTrip(main);
@@ -551,9 +999,16 @@
   }
   /* Re-render after a checkbox toggle without losing keyboard focus. */
   function renderKeepingFocus(ariaLabel) {
+    /* render() scrolls to the top for navigation; a checkbox toggle is not
+       navigation, so keep the reader where they were. */
+    var scrollY = window.scrollY || 0;
     render();
-    var again = document.querySelector('[aria-label="' + ariaLabel.replace(/"/g, "") + '"]');
-    if (again) again.focus();
+    var again = null;
+    document.querySelectorAll("[aria-label]").forEach(function (el) {
+      if (!again && el.getAttribute("aria-label") === ariaLabel) again = el;
+    });
+    if (again) again.focus({ preventScroll: true });
+    window.scrollTo(0, scrollY);
   }
 
   function renderDashboard(main) {
@@ -608,14 +1063,17 @@
     var nextSummary = next ? Core.expenseSummary(next) : null;
     [
       [String(state.trips.length), state.trips.length === 1 ? "Trip" : "Trips"],
-      [next ? Core.countdown(next).label : "\u2014", next ? "Next: " + next.title : "No upcoming trip"],
+      [next ? Core.countdown(next).label : "\u2014", next ? "Next: " + next.title : "No upcoming trip",
+        next ? next.id : null],
       [nextPack && nextPack.total ? nextPack.packed + "/" + nextPack.total : "\u2014",
         next ? "Packed for " + next.title : "Packing"],
       [nextSummary && nextSummary.budget > 0
           ? Core.formatMoney(nextSummary.remaining, nextSummary.budgetCurrency) : "\u2014",
         next && nextSummary.budget > 0 ? "Budget remaining" : "Budget (set one in Edit trip)"]
     ].forEach(function (pair) {
-      stats.appendChild(h("div", { class: "card" }, [h("div", { class: "stat-num", text: pair[0] }), h("p", { text: pair[1] })]));
+      stats.appendChild(h("div", { class: "card" }, [
+        h("div", { class: "stat-num", text: pair[0],
+          "data-countdown-trip": pair[2] || null }), h("p", { text: pair[1] })]));
     });
     main.appendChild(stats);
 
@@ -649,7 +1107,15 @@
     var toolbar = h("div", { class: "toolbar" });
     var search = h("input", { type: "search", class: "search-box", placeholder: "Search trips, places, confirmations…",
       "aria-label": "Search trips", value: tripQuery });
-    search.addEventListener("input", function () {
+    var composing = false;
+    search.addEventListener("compositionstart", function () { composing = true; });
+    search.addEventListener("compositionend", function () {
+      composing = false;
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    search.addEventListener("input", function (event) {
+      /* Re-rendering mid-composition destroys IME candidates (CJK etc.). */
+      if (composing || event.isComposing) return;
       tripQuery = search.value;
       var pos = search.selectionStart;
       render();
@@ -713,14 +1179,20 @@
       }),
       button("Print summary", "secondary-button compact", function () { printTrip(trip); }),
       button("Delete trip", "danger-button compact", function () {
+        var epochAtOpen = stateEpoch;
         confirmDialog("Delete this trip?", "“" + trip.title + "” and all of its itinerary, bookings, expenses, and notes will be deleted from this device. You can undo this from the message after deletion or in Data & settings.", "Delete trip", function () {
-          if (!snapshotUndo("trip \u201C" + trip.title + "\u201D before deletion")) {
-            toast("Could not keep an undo snapshot (storage full), so the trip was NOT deleted. Export a backup first.", true);
-            return;
-          }
-          state.trips = state.trips.filter(function (t) { return t.id !== trip.id; });
-          save(); toast("Trip deleted.", false, "Undo", restoreUndo);
-          navigate({ name: "trips", tripId: null, tab: "Overview" }, true);
+          if (staleEpoch(epochAtOpen, "deletion")) return;
+          withUndoOrConfirm("trip \u201C" + trip.title + "\u201D before deletion", epochAtOpen, function (hasUndo) {
+            var previousTrips = state.trips;
+            state.trips = state.trips.filter(function (t) { return t.id !== trip.id; });
+            if (!save()) {
+              if (!saveConflict) { state.trips = previousTrips; render(); }
+              return;
+            }
+            if (hasUndo) toast("Trip deleted.", false, "Undo", restoreUndo);
+            else toast("Trip deleted (no undo snapshot could be kept).");
+            navigate({ name: "trips", tripId: null, tab: "Overview" }, true);
+          });
         });
       })
     ]);
@@ -781,14 +1253,16 @@
     }
     var stats = h("div", { class: "stats" });
     [
-      [Core.countdown(trip).label, "Countdown (" + trip.timezone + ")"],
+      [Core.countdown(trip).label, "Countdown (" + trip.timezone + ")", trip.id],
       [String(trip.itinerary.length), "Itinerary items"],
       [String(trip.bookings.length), "Bookings"],
       [pack.total ? pack.percent + "%" : "—", "Packing progress"],
       [Core.formatMoney(summary.converted, summary.budgetCurrency), "Spent (converted)"],
       [summary.budget > 0 ? Core.formatMoney(summary.remaining, summary.budgetCurrency) : "No budget", "Budget remaining"]
     ].forEach(function (pair) {
-      stats.appendChild(h("div", { class: "card" }, [h("div", { class: "stat-num", text: pair[0] }), h("p", { text: pair[1] })]));
+      stats.appendChild(h("div", { class: "card" }, [
+        h("div", { class: "stat-num", text: pair[0],
+          "data-countdown-trip": pair[2] || null }), h("p", { text: pair[1] })]));
     });
     main.appendChild(stats);
     if (summary.budget > 0) {
@@ -856,20 +1330,30 @@
       h("button", { type: "button", class: "small-button", onclick: function () { openItemForm(trip, config, item); } }, ["Edit"]),
       h("button", { type: "button", class: "small-button danger", onclick: function () {
         var name = item.title || item.name || item.description || item.provider || "this item";
+        var epochAtOpen = stateEpoch;
         confirmDialog("Delete \u201C" + name + "\u201D?",
           "\u201C" + name + "\u201D will be removed from the trip. You can undo this from the message after deletion.", "Delete", function () {
-          if (!snapshotUndo("\u201C" + name + "\u201D before deletion")) {
-            toast("Could not keep an undo snapshot (storage full), so the item was NOT deleted. Export a backup first.", true);
-            return;
-          }
-          trip[config.key] = trip[config.key].filter(function (x) { return x.id !== item.id; });
-          trip.updatedAt = Date.now(); save(); render();
-          toast("Item deleted.", false, "Undo", restoreUndo);
+          if (staleEpoch(epochAtOpen, "deletion")) return;
+          withUndoOrConfirm("\u201C" + name + "\u201D before deletion", epochAtOpen, function (hasUndo) {
+            var previousItems = trip[config.key], previousUpdatedAt = trip.updatedAt;
+            trip[config.key] = trip[config.key].filter(function (x) { return x.id !== item.id; });
+            trip.updatedAt = Date.now();
+            if (!save()) {
+              if (!saveConflict) {
+                trip[config.key] = previousItems; trip.updatedAt = previousUpdatedAt; render();
+              }
+              return;
+            }
+            render();
+            if (hasUndo) toast("Item deleted.", false, "Undo", restoreUndo);
+            else toast("Item deleted (no undo snapshot could be kept).");
+          });
         });
       } }, ["Delete"])
     ]);
   }
   function openItemForm(trip, config, item) {
+    var epochAtOpen = stateEpoch;
     openModal({
       title: (item ? "Edit " : "Add ") + config.singular,
       intro: item ? null : config.intro,
@@ -887,11 +1371,16 @@
         return errors;
       },
       onSubmit: function (values) {
+        if (staleEpoch(epochAtOpen, "change")) return;
+        /* Only OTHER trips' ids are "seen": pre-seeding this trip's own
+           sibling ids made sanitizeTrip regenerate every sibling id on each
+           item edit, silently dropping per-item Reveal state keyed by id. */
         var seen = Object.create(null);
         state.trips.forEach(function (t) {
-          if (t.id !== trip.id) seen[t.id] = true;
+          if (t.id === trip.id) return;
+          seen[t.id] = true;
           ["itinerary", "bookings", "documents", "expenses", "packing", "places", "notesList"].forEach(function (k) {
-            t[k].forEach(function (x) { if (!item || x.id !== item.id) seen[x.id] = true; });
+            t[k].forEach(function (x) { seen[x.id] = true; });
           });
         });
         var rawTrip = JSON.parse(JSON.stringify(trip));
@@ -903,9 +1392,13 @@
           rawTrip[config.key].push(candidate);
         }
         var clean = Core.sanitizeTrip(rawTrip, seen);
-        var idx = state.trips.findIndex(function (t) { return t.id === trip.id; });
         clean.updatedAt = Date.now();
-        state.trips[idx] = clean;
+        if (!replaceTripById(clean)) {
+          render();
+          toast("This trip no longer exists (it may have been deleted in another tab), " +
+            "so this change was NOT saved.", true);
+          return;
+        }
         save(); render();
         toast(item ? "Changes saved." : config.singular + " added.");
       }
@@ -945,8 +1438,7 @@
       var toolbar = h("div", { class: "toolbar" }, [
         h("span", { class: "spacer" }),
         button("Export calendar (.ics)", "secondary-button compact", function () {
-          download("travelforge-itinerary.ics", Core.itineraryIcs(trip), "text/calendar");
-          toast("Calendar file exported.");
+          exportFile("travelforge-itinerary.ics", Core.itineraryIcs(trip), "text/calendar", "Calendar file exported.");
         }),
         button("Add itinerary item", "primary-button", function () { openItemForm(trip, config, null); })
       ]);
@@ -1010,6 +1502,11 @@
         if (v.startDate && v.endDate && Core.daysBetween(v.startDate, v.endDate) < 0) e.push("End date must be on or after start date.");
         if (v.link && !Core.safeUrl(v.link)) e.push("Link must be a valid https URL.");
         if (v.cost !== "" && !(Number(v.cost) >= 0 && Number(v.cost) <= Core.LIMITS.amount)) e.push("Cost must be between 0 and " + Core.LIMITS.amount + ".");
+        /* A cost without a valid currency must not silently become USD. */
+        if ((v.cost !== "" && Number(v.cost) > 0 || v.currency) &&
+            !/^[A-Za-z]{3}$/.test(v.currency || "")) {
+          e.push("Currency must be a 3-letter code, for example EUR, when a cost is entered.");
+        }
         return e;
       },
       fromValues: function (v) { v.cost = v.cost === "" ? 0 : Number(v.cost); return v; },
@@ -1096,7 +1593,7 @@
       table.appendChild(h("tr", {}, [h("th", { text: "Category" }), h("th", { text: "Total" })]));
       catNames.sort().forEach(function (cat) {
         var parts = Object.keys(summary.byCategory[cat]).map(function (cur) {
-          return Core.formatMoney(Math.round(summary.byCategory[cat][cur] * 100) / 100, cur);
+          return Core.formatMoney(summary.byCategory[cat][cur], cur);
         });
         table.appendChild(h("tr", {}, [h("td", { text: cat }), h("td", { text: parts.join(" + ") })]));
       });
@@ -1118,8 +1615,15 @@
           splitCard.appendChild(h("p", { text: m.from + " pays " + m.to + " " +
             Core.formatMoney(m.amount, split.currency) }));
         });
-      } else {
+      } else if (!split.unassigned.length) {
         splitCard.appendChild(h("p", { text: "Everyone is settled in " + split.currency + "." }));
+      }
+      if (split.unassigned.length) {
+        splitCard.appendChild(h("p", { text: split.unassigned.length +
+          " split expense(s) have no \u201cPaid by\u201d, so they are NOT included in " +
+          "settlements: " + split.unassigned.map(function (u) {
+            return u.description + " (" + Core.formatMoney(u.amount, u.currency) + ")";
+          }).join(", ") + ". Add who paid to settle them." }));
       }
       split.foreign.forEach(function (f) {
         splitCard.appendChild(h("p", { text: "In " + f.currency + " (not converted): " +
@@ -1168,12 +1672,10 @@
       },
       extraToolbar: function (toolbar) {
         toolbar.insertBefore(button("Export CSV", "secondary-button compact", function () {
-          download("travelforge-expenses.csv", Core.expensesCsv(trip), "text/csv");
-          toast("Expenses exported as CSV.");
+          exportFile("travelforge-expenses.csv", Core.expensesCsv(trip), "text/csv", "Expenses exported as CSV.");
         }), toolbar.firstChild);
         toolbar.insertBefore(button("Expense report", "secondary-button compact", function () {
-          download("travelforge-expense-report.txt", Core.expenseReportText(trip), "text/plain");
-          toast("Expense report exported.");
+          exportFile("travelforge-expense-report.txt", Core.expenseReportText(trip), "text/plain", "Expense report exported.");
         }), toolbar.firstChild);
       }
     };
@@ -1198,7 +1700,19 @@
     templateRow.appendChild(button("Apply template", "secondary-button", function () {
       var added = Core.applyPackingTemplate(trip, select.value);
       trip.updatedAt = Date.now(); save(); render();
-      toast(added ? added + " item(s) added from the " + select.value + " template." : "All template items are already on the list.");
+      /* At the per-list cap, "already on the list" would be a lie: say
+         which template items could not be added and why. */
+      var onList = {};
+      trip.packing.forEach(function (p) { onList[p.name.toLowerCase()] = true; });
+      var missing = (Core.PACKING_TEMPLATES[select.value] || [])
+        .filter(function (r) { return !onList[r[0].toLowerCase()]; }).length;
+      if (missing) {
+        toast((added ? added + " item(s) added from the " + select.value + " template. " : "") +
+          missing + " template item(s) were not added: the packing list is at the " +
+          Core.LIMITS.itemsPerList + "-item limit.", true);
+      } else {
+        toast(added ? added + " item(s) added from the " + select.value + " template." : "All template items are already on the list.");
+      }
     }));
     var unpackButton = button("Unpack all", "secondary-button", function () {
       trip.packing.forEach(function (p) { p.packed = false; });
@@ -1354,6 +1868,7 @@
     return { rates: rates, errors: errors };
   }
   function openTripForm(trip) {
+    var epochAtOpen = stateEpoch;
     var values = trip ? {
       title: trip.title, destination: trip.destination, country: trip.country,
       startDate: trip.startDate, endDate: trip.endDate, timezone: trip.timezone,
@@ -1394,6 +1909,9 @@
         return errors.concat(parseRates(v.rates, (v.budgetCurrency || "").toUpperCase()).errors);
       },
       onSubmit: function (v) {
+        /* Editing captures the old trip object; creating pushes onto the
+           current state and stays safe across a remote adoption. */
+        if (trip && staleEpoch(epochAtOpen, "change")) return;
         var budgetCurrency = v.budgetCurrency.toUpperCase();
         var raw = trip ? JSON.parse(JSON.stringify(trip)) : {
           itinerary: [], bookings: [], documents: [], expenses: [], packing: [], places: [], notesList: []
@@ -1410,12 +1928,16 @@
         state.trips.forEach(function (t) { if (!trip || t.id !== trip.id) seen[t.id] = true; });
         var clean = Core.sanitizeTrip(raw, seen);
         if (trip) {
-          var idx = state.trips.findIndex(function (t) { return t.id === trip.id; });
           /* Preserve child item ids exactly as they were. */
           ["itinerary", "bookings", "documents", "expenses", "packing", "places", "notesList"].forEach(function (k) {
             clean[k] = trip[k];
           });
-          state.trips[idx] = clean;
+          if (!replaceTripById(clean)) {
+            render();
+            toast("This trip no longer exists (it may have been deleted in another tab), " +
+              "so this change was NOT saved.", true);
+            return;
+          }
           save(); render(); toast("Trip saved.");
         } else {
           state.trips.push(clean);
@@ -1432,6 +1954,14 @@
     }
     var sample = Core.sampleState().trips[0];
     sample.id = Core.makeId("trip");
+    /* Child ids in the sample are fixed (bk-1, it-1, ...): loading the
+       sample twice would duplicate them across trips and share reveal
+       state, so every child gets a fresh id too. */
+    [["itinerary", "it"], ["bookings", "bk"], ["documents", "doc"],
+     ["expenses", "ex"], ["packing", "pk"], ["places", "pl"],
+     ["notesList", "nt"]].forEach(function (pair) {
+      sample[pair[0]].forEach(function (item) { item.id = Core.makeId(pair[1]); });
+    });
     state.trips.push(sample);
     save(); render(); toast("Sample trip added.");
   }
@@ -1464,9 +1994,12 @@
     toc.appendChild(tocList);
     main.appendChild(toc);
     sections.forEach(function (section, i) {
-      main.appendChild(h("section", { class: "guide-section", id: "guide-section-" + i }, [
-        h("h3", { text: section.title }), h("p", { text: section.body })
-      ]));
+      var guideSection = h("section", { class: "guide-section", id: "guide-section-" + i },
+        [h("h3", { text: section.title })]);
+      (Array.isArray(section.body) ? section.body : [section.body]).forEach(function (para) {
+        guideSection.appendChild(h("p", { text: para }));
+      });
+      main.appendChild(guideSection);
     });
     var about = h("p", {}, [
       "TravelForge by A.R.J \u00B7 FORGE \u00B7 Project page: ",
@@ -1488,7 +2021,7 @@
       h("h3", { text: ent.plan === "pro" ? "Current plan: Pro" : "Current plan: Free" }),
       h("p", { text: ent.plan === "pro"
         ? "Your verified license is active on this device."
-        : "TravelForge Free is complete: unlimited trips, itinerary, bookings, documents, expenses, packing, places, notes, search, backup, export, and print \u2014 no account, no ads, no time limit. Pro will add optional extras; nothing you use today will be taken away." })
+        : "TravelForge Free is complete: trips, itinerary, bookings, documents, expenses, packing, places, notes, search, backup, export, and print \u2014 no account, no ads, no time limit, up to 200 trips and 2,000 items per list on this device. Pro will add optional extras; nothing you use today will be taken away." })
     ]);
     if (pro.licenseStatus === "pending-verification") {
       planCard.appendChild(h("p", { class: "notice", text:
@@ -1586,10 +2119,13 @@
       var file = fileInput.files && fileInput.files[0];
       fileInput.value = "";
       if (!file) return;
-      if (file.size > 64 * 1024 * 1024) { toast("Backup file is larger than 64 MB.", true); return; }
-      file.text().then(function (text) {
-        var imported;
-        try { imported = Core.parseImport(text); }
+      if (file.size > 8 * 1024 * 1024) { toast("Backup file is larger than 8 MB.", true); return; }
+      trackOperation(file.text()).then(function (text) {
+        var imported, rawImport;
+        try {
+          var detailed = Core.parseImportDetailed(text);
+          imported = detailed.state; rawImport = detailed.raw;
+        }
         catch (e) { toast(e.message, true); return; }
         var body = h("div");
         body.appendChild(h("p", { text: "This backup contains " + imported.trips.length +
@@ -1608,13 +2144,38 @@
           list.appendChild(h("li", { text: "\u2026and " + (imported.trips.length - 20) + " more trip(s)." }));
         }
         body.appendChild(list);
-        var rawTripCount = 0;
-        try { rawTripCount = (JSON.parse(text).trips || []).length; } catch (e) { /* already validated */ }
-        if (rawTripCount > imported.trips.length) {
-          body.appendChild(h("p", { text: "Warning: this backup contains " + rawTripCount +
+        var limitReport = { rawTrips: 0, truncatedLists: [], droppedItems: 0,
+          clampedNumbers: 0 };
+        try { limitReport = Core.importLimitReport(rawImport, imported); }
+        catch (e) { /* already validated */ }
+        if (limitReport.rawTrips > imported.trips.length) {
+          body.appendChild(h("p", { text: "Warning: this backup contains " + limitReport.rawTrips +
             " trip(s), but TravelForge loads at most " + Core.LIMITS.trips +
-            " trips and " + Core.LIMITS.itemsPerList + " items per list. Only the first " +
-            imported.trips.length + " trip(s) will be imported." }));
+            " trips. Only " + imported.trips.length + " trip(s) will be imported." }));
+        }
+        if (limitReport.truncatedLists.length) {
+          body.appendChild(h("p", { text: "Warning: " + limitReport.truncatedLists.length +
+            " list(s) in this backup exceed the limit of " + Core.LIMITS.itemsPerList +
+            " items per list (" + limitReport.truncatedLists.map(function (t) {
+              return t.trip + " " + t.list + ": " + t.raw + " in the backup, " + t.kept + " kept";
+            }).join("; ") + "). " + limitReport.droppedItems +
+            " item(s) will NOT be imported." }));
+        }
+        if (limitReport.unknownFields) {
+          body.appendChild(h("p", { text: "Warning: " + limitReport.unknownFields +
+            " unknown field(s) in this backup are not understood by this version " +
+            "and will NOT be imported." }));
+        }
+        if (limitReport.clampedNumbers) {
+          body.appendChild(h("p", { text: "Warning: " + limitReport.clampedNumbers +
+            " number(s) in this backup are outside the allowed range (for " +
+            "example an amount over the limit or coordinates past the poles) " +
+            "and will be adjusted to the nearest allowed value." }));
+        }
+        if (limitReport.invalidItems) {
+          body.appendChild(h("p", { text: "Warning: " + limitReport.invalidItems +
+            " item(s) in this backup could not be read (missing required fields) " +
+            "and will NOT be imported." }));
         }
         openModal({
           title: "Preview backup before replacing data",
@@ -1628,6 +2189,7 @@
               }
               var previous = state;
               state = imported;
+              stateEpoch++;
               if (!save()) {
                 if (!saveConflict) {
                   state = previous;
@@ -1646,10 +2208,7 @@
       }).catch(function () { toast("Could not read that file.", true); });
     });
     backup.appendChild(h("div", { class: "toolbar" }, [
-      button("Export backup (JSON)", "primary-button", function () {
-        download("travelforge-backup.json", Core.exportState(state));
-        toast("Backup exported. Keep it somewhere private.");
-      }),
+      button("Export backup (JSON)", "primary-button", exportBackup),
       button("Import backup", "secondary-button", function () { fileInput.click(); }),
       fileInput
     ]));
@@ -1664,6 +2223,52 @@
       ]));
     }
 
+    var corruptRaw = null;
+    try { corruptRaw = localStorage.getItem(CORRUPT_KEY); } catch (e) { /* unavailable */ }
+    if (corruptRaw) {
+      main.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Preserved unreadable data" }),
+        h("p", { text: "Earlier saved data could not be read and was preserved on this device (" +
+          corruptRaw.length + " characters) instead of being overwritten. " +
+          "Download it for recovery or inspection, then delete the preserved copy to free storage." }),
+        h("div", { class: "toolbar" }, [
+          button("Download preserved data", "secondary-button", function () {
+            download("travelforge-preserved-unreadable.json", corruptRaw);
+          }),
+          button("Delete preserved copy", "danger-button", function () {
+            confirmDialog("Delete preserved unreadable data?",
+              "The preserved copy will be permanently deleted from this device. Download it first if you may need it for recovery.",
+              "Delete preserved copy", function () {
+                var result = deletePreservedCopy(corruptRaw);
+                render(); toast(result.message, !result.ok || result.blocked);
+              });
+          })
+        ])
+      ]));
+    }
+    if (corruptBlocked) {
+      /* Preservation failed (storage full, or an older preserved copy holds
+         the slot), so there may be no preserved copy to download above.
+         The unreadable original still sits in the main storage key: offer
+         downloading those exact bytes so recovery is never a dead end. */
+      var primaryRaw = null;
+      try { primaryRaw = localStorage.getItem(STORAGE_KEY); } catch (e) { /* unavailable */ }
+      var blockedChildren = [
+        h("h3", { text: "Saving is blocked to protect unreadable data" }),
+        h("p", { text: "TravelForge will not overwrite the unreadable saved data because it " +
+          "could not be preserved separately (storage full, or an earlier preserved copy " +
+          "exists). Download the unreadable data for recovery, free storage space, then " +
+          "reload the app." })
+      ];
+      if (primaryRaw && primaryRaw !== corruptRaw) {
+        blockedChildren.push(h("div", { class: "toolbar" }, [
+          button("Download unreadable saved data", "secondary-button", function () {
+            download("travelforge-unreadable-saved-data.json", primaryRaw);
+          })
+        ]));
+      }
+      main.appendChild(h("div", { class: "card" }, blockedChildren));
+    }
     var exportsCard = h("div", { class: "card" }, [h("h3", { text: "Trip exports and print" })]);
     if (!state.trips.length) {
       exportsCard.appendChild(h("p", { text: "Create a trip first." }));
@@ -1673,17 +2278,16 @@
       exportsCard.appendChild(h("div", { class: "toolbar" }, [
         select,
         button("Expenses CSV", "secondary-button compact", function () {
-          download("travelforge-expenses.csv", Core.expensesCsv(tripById(select.value)), "text/csv"); toast("Expenses exported.");
+          exportTripFile(tripById(select.value), "travelforge-expenses.csv", Core.expensesCsv, "text/csv", "Expenses exported.");
         }),
         button("Itinerary CSV", "secondary-button compact", function () {
-          download("travelforge-itinerary.csv", Core.itineraryCsv(tripById(select.value)), "text/csv"); toast("Itinerary exported.");
+          exportTripFile(tripById(select.value), "travelforge-itinerary.csv", Core.itineraryCsv, "text/csv", "Itinerary exported.");
         }),
         button("Calendar (.ics)", "secondary-button compact", function () {
-          download("travelforge-itinerary.ics", Core.itineraryIcs(tripById(select.value)), "text/calendar"); toast("Calendar file exported.");
+          exportTripFile(tripById(select.value), "travelforge-itinerary.ics", Core.itineraryIcs, "text/calendar", "Calendar file exported.");
         }),
         button("Expense report", "secondary-button compact", function () {
-          download("travelforge-expense-report.txt", Core.expenseReportText(tripById(select.value)), "text/plain");
-          toast("Expense report exported.");
+          exportTripFile(tripById(select.value), "travelforge-expense-report.txt", Core.expenseReportText, "text/plain", "Expense report exported.");
         }),
         button("Print summary", "secondary-button compact", function () { printTrip(tripById(select.value)); })
       ]));
@@ -1722,14 +2326,22 @@
       h("h3", { text: "Delete all data" }),
       h("p", { text: "Removes every trip and setting from this device. Export a backup first if you may need the data again; one undo snapshot is also kept." }),
       button("Delete all data", "danger-button", function () {
+        var epochAtOpen = stateEpoch;
         confirmDialog("Delete all TravelForge data?", "Every trip on this device will be deleted. An undo snapshot is kept in Data & settings.", "Delete everything", function () {
-          if (!snapshotUndo("all data before deletion")) {
-            toast("Could not keep an undo snapshot (storage full), so data was NOT deleted. Export a backup first.", true);
-            return;
-          }
-          state = Core.emptyState();
-          state.settings.seeded = true;
-          save(); render(); toast("All data deleted.", false, "Undo", restoreUndo);
+          if (staleEpoch(epochAtOpen, "deletion")) return;
+          withUndoOrConfirm("all data before deletion", epochAtOpen, function (hasUndo) {
+            var previousState = state;
+            state = Core.emptyState();
+            stateEpoch++;
+            state.settings.seeded = true;
+            if (!save()) {
+              if (!saveConflict) { state = previousState; render(); }
+              return;
+            }
+            render();
+            if (hasUndo) toast("All data deleted.", false, "Undo", restoreUndo);
+            else toast("All data deleted (no undo snapshot could be kept).");
+          });
         });
       })
     ]);
@@ -1741,7 +2353,11 @@
   }
 
   function printTrip(trip) {
-    if (!trip) return;
+    if (!trip) {
+      toast("That trip no longer exists, so nothing was printed. The latest data is shown.", true);
+      render();
+      return;
+    }
     var area = $("print-area");
     area.textContent = "";
     area.appendChild(h("h1", { text: trip.title }));
@@ -1784,6 +2400,16 @@
     }
     area.appendChild(h("p", { text: "Keep this summary private: it contains confirmation codes you entered." }));
     area.appendChild(h("p", { text: "TravelForge by A.R.J" }));
+    if (isNative()) {
+      /* WebView has no print dialog: share a printable HTML summary. */
+      exportFile("travelforge-trip-summary.html",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>TravelForge trip summary</title>" +
+        "<style>body{font-family:Georgia,serif;color:#111;background:#fff;padding:24px}" +
+        "table{border-collapse:collapse}th,td{border:1px solid #555;padding:4px 8px;text-align:left}</style>" +
+        "</head><body>" + area.innerHTML + "</body></html>", "text/html",
+        "Summary file saved or shared.");
+      return;
+    }
     window.print();
   }
 
@@ -1819,14 +2445,14 @@
   $("menu-button").addEventListener("click", openDrawer);
   $("close-menu-button").addEventListener("click", closeDrawer);
   $("drawer-backdrop").addEventListener("click", closeDrawer);
-  $("back-button").addEventListener("click", goBack);
+  $("back-button").addEventListener("click", function () { goBack(); });
   $("new-trip-button").addEventListener("click", function () { openTripForm(null); });
   try { history.replaceState({ tf: true, view: view }, ""); } catch (e) { /* embedded shell */ }
   hookNativeBack();
   render();
   if (pendingNotice) toast(pendingNotice, true);
   startCountdownTimer();
-  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  if (!isNative() && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register("sw.js").catch(function () { /* offline cache is progressive enhancement */ });
   }
   /* Exposed for automated browser tests only; no user data leaves the device. */
@@ -1842,15 +2468,16 @@
   if (typeof window === "undefined" || typeof document === "undefined") return;
   var NAME = "TravelForge", RED_DOMINANT = false;
   var open = false, settle = null, backdropEl = null, lastFocus = null;
-  function settingsDirty() {
-    var c = document.getElementById("home-currency");
-    if (!c) return false;
-    var card = c.closest ? c.closest(".card") : null;
-    var m = card ? card.querySelector('input[type="checkbox"]') : null;
-    return c.value.toUpperCase() !== String(state.settings.homeCurrency).toUpperCase() ||
-      !!(m && m.checked !== !!state.settings.reduceMotion);
-  }
-  function warning() { try { return (settingsDirty() ? "Your settings changes have not been saved and will be lost if you exit." : null) || null; } catch (e) { return null; } }
+  var exitFlushFailedOnce = false;
+  function warning() { try {
+    if (inFlight > 0) return "An operation is still running and will be interrupted if you exit.";
+    /* A debounced change is unsaved work too: flush it now so the warning
+       below reflects reality instead of letting exit discard it silently. */
+    if (storageDirty || saveTimer !== null) flush();
+    if (unsavedWarning || storageDirty) return "Your latest change has not been saved and will be lost if you exit.";
+    if (modalStack.some(function (e) { return e.dirty; })) return "A form has unsaved changes that will be lost if you exit.";
+    return settingsDirty() ? "Your settings changes have not been saved and will be lost if you exit." : null;
+  } catch (e) { return null; } }
   function flush() { try { flushSave(); } catch (e) { /* best effort before exit */ } }
   function closeDialog(result) {
     if (!open) return;
@@ -1862,6 +2489,16 @@
   }
   function exitNow() {
     flush();
+    if ((unsavedWarning || storageDirty) && !exitFlushFailedOnce) {
+      /* The flush failed (full storage or a cross-tab conflict): do not
+         close over the lost change. Staying lets the user export a backup;
+         choosing Exit again discards it knowingly. */
+      exitFlushFailedOnce = true;
+      toast("Your latest change could not be saved, so TravelForge did not exit. " +
+        "Stay to export a backup, or choose Exit again to discard the change.", true);
+      return;
+    }
+    exitFlushFailedOnce = false;
     closeDialog(true);
     try {
       if (window.ArjNative && window.ArjNative.exitApp) { window.ArjNative.exitApp(); return; }
@@ -1916,6 +2553,7 @@
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDialog(false); }
         if (e.key === "Tab") {
           e.preventDefault();
+          e.stopPropagation();
           (document.activeElement === stay ? exit : stay).focus();
         }
       });
@@ -1927,6 +2565,7 @@
     });
   }
   function showExit() {
+    exitFlushFailedOnce = false;
     var w = warning();
     return showDialog("Exit " + NAME + "?",
       w ? w + " Exit anyway, or stay?" : "You are on the main screen. Exit " + NAME + ", or stay?",
@@ -1938,13 +2577,14 @@
       "Keep editing", "Discard changes", function () { closeDialog(true); onDiscard(); });
   }
   window.__arjRequestExit = function () { return showExit(); };
+  window.__arjShowDiscard = showDiscard;
   window.__arjBack = function () {
     if (open) { closeDialog(false); return true; }
     if (document.querySelector(".arj-guide-backdrop")) { try { history.back(); } catch (e) {} return true; }
     if (modalStack.length) { requestCloseModal(); return true; }
     if (!$("drawer-backdrop").hidden) { closeDrawer(); return true; }
-    if (settingsDirty()) { showDiscard(function () { goBack(); }); return true; }
-    if (view.name !== "dashboard") { goBack(); return true; }
+    if (settingsDirty()) { showDiscard(function () { goBack(true); }); return true; }
+    if (view.name !== "dashboard") { goBack(true); return true; }
     showExit();
     return true;
   };
