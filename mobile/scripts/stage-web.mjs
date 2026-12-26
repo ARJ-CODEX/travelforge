@@ -10,7 +10,7 @@ const www = join(here, "..", "www");
 const files = [
   "index.html", "style.css", "core.js", "app.js", "guide.js",
   "manifest.webmanifest", "locale-en.js", "icon.svg", "icon-192.png",
-  "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"
+  "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico", "arj-home.webp", "arj-donate.webp"
 ];
 if (existsSync(www)) rmSync(www, { recursive: true, force: true });
 mkdirSync(www, { recursive: true });

@@ -105,8 +105,10 @@ try {
     "[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Explore the sample trip')"));
   check("back hidden at dashboard root (no dead control)", await evaluate(
     "document.querySelector('#back-button').hidden === true"));
-  check("repository link and A.R.J credit in sidebar", await evaluate(
-    "[...document.querySelectorAll('a')].some(a => a.href === 'https://github.com/ARJ-CODEX/travelforge') && " +
+  check("A.R.J icon links in sidebar, no duplicate repo text link", await evaluate(
+    "[...document.querySelectorAll('a')].some(a => a.href === 'https://github.com/ARJ-CODEX') && " +
+    "[...document.querySelectorAll('a')].some(a => a.href === 'https://arj-donate.pages.dev/') && " +
+    "!document.body.innerText.includes('github.com/ARJ-CODEX/travelforge') && " +
     "document.body.innerText.includes('A.R.J')"));
   check("no horizontal overflow (desktop)", await evaluate(
     "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"));
@@ -201,12 +203,12 @@ try {
     clickText('Data & settings'); await sleep(200);
     out.data = document.body.innerText.includes('Export backup (JSON)') &&
       document.body.innerText.includes('Sample trip') &&
-      document.body.innerText.includes('github.com/ARJ-CODEX/travelforge');
+      !document.body.innerText.includes('github.com/ARJ-CODEX/travelforge');
     // Pro & support: free plan, invalid key rejected, valid-format key pending (still Free).
     clickText('Pro & support'); await sleep(200);
     out.proFree = document.body.innerText.includes('Current plan: Free') &&
       document.body.innerText.includes('Included free') &&
-      document.body.innerText.includes('No wallet address is published');
+      document.body.innerText.includes('coffee (donate) icon');
     const keyInput = document.querySelector('#license-key');
     keyInput.value = 'not a key';
     clickText('Check and save key'); await sleep(200);
@@ -481,7 +483,7 @@ try {
     return keys.join(',') + ' app:' + hasApp + ' icon:' + hasIcon;
   })()`);
   console.log("service worker " + swState);
-  check("service worker caches shell and icons", String(swState).includes("travelforge-v8") &&
+  check("service worker caches shell and icons", String(swState).includes("travelforge-v10") &&
     String(swState).includes("app:true") && String(swState).includes("icon:true"));
   await send("Network.emulateNetworkConditions",
     { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });

@@ -24,7 +24,6 @@
     { name: "data", label: "Data & settings", subtitle: "Backup, export, print, and settings" }
   ];
   var TABS = ["Overview", "Itinerary", "Bookings", "Documents", "Expenses", "Packing", "Places", "Notes"];
-  var REPO_URL = "https://github.com/ARJ-CODEX/travelforge";
 
   var lastPersistedRaw = null;
   var storageDirty = false;
@@ -256,7 +255,7 @@
         if (card) motionEl = card.querySelector('input[type="checkbox"]');
       }
       uiDraft = {
-        scrollY: window.scrollY || 0,
+        scrollY: (document.getElementById("main") || {}).scrollTop || 0,
         modalFocus: (modalStack.length && activeEl && modalRoot &&
           modalRoot.contains(activeEl)) ? activeEl : null,
         settings: (currencyEl && settingsDirty())
@@ -288,7 +287,7 @@
         }
         /* Always restore scroll: adopting another tab's data must not
            jump this tab to the top even with no modal/settings draft. */
-        window.scrollTo(0, uiDraft.scrollY);
+        var scrollerEl = document.getElementById("main"); if (scrollerEl) scrollerEl.scrollTop = uiDraft.scrollY;
       } catch (e) { /* UI restore is best-effort; adopted data already shown */ }
     }
     if (raw === null || raw === undefined) {
@@ -529,14 +528,14 @@
      Re-render in place and refocus the same item's button (matched by id,
      since every Reveal button shares its aria-label). */
   function renderKeepingReveal(id) {
-    var scrollY = window.scrollY || 0;
+    var scrollY = (document.getElementById("main") || {}).scrollTop || 0;
     render();
     var again = null;
     document.querySelectorAll("[data-reveal-id]").forEach(function (el) {
       if (!again && el.getAttribute("data-reveal-id") === String(id)) again = el;
     });
     if (again) again.focus({ preventScroll: true });
-    window.scrollTo(0, scrollY);
+    var scrollerEl2 = document.getElementById("main"); if (scrollerEl2) scrollerEl2.scrollTop = scrollY;
   }
   function revealButton(id) {
     return h("button", { type: "button", class: "small-button",
@@ -955,7 +954,7 @@
     else if (view.name === "pro") renderPro(main);
     else if (view.name === "data") renderData(main);
     main.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
+    main.scrollTop = 0;
   }
   function tripCard(trip) {
     var cd = Core.countdown(trip);
@@ -1001,14 +1000,14 @@
   function renderKeepingFocus(ariaLabel) {
     /* render() scrolls to the top for navigation; a checkbox toggle is not
        navigation, so keep the reader where they were. */
-    var scrollY = window.scrollY || 0;
+    var scrollY = (document.getElementById("main") || {}).scrollTop || 0;
     render();
     var again = null;
     document.querySelectorAll("[aria-label]").forEach(function (el) {
       if (!again && el.getAttribute("aria-label") === ariaLabel) again = el;
     });
     if (again) again.focus({ preventScroll: true });
-    window.scrollTo(0, scrollY);
+    var scrollerEl2 = document.getElementById("main"); if (scrollerEl2) scrollerEl2.scrollTop = scrollY;
   }
 
   function renderDashboard(main) {
@@ -2001,17 +2000,14 @@
       });
       main.appendChild(guideSection);
     });
-    var about = h("p", {}, [
-      "TravelForge by A.R.J \u00B7 FORGE \u00B7 Project page: ",
-      h("a", { href: REPO_URL, target: "_blank", rel: "noopener noreferrer", text: "github.com/ARJ-CODEX/travelforge" })
-    ]);
+    var about = h("p", { text: "TravelForge by A.R.J \u00B7 FORGE." });
     main.appendChild(about);
   }
   /* ---------- Pro & support ----------
      Free is complete. Pro features are planned entitlements; a license key can be
      format-checked and saved masked, but Pro activates only after verification,
-     which is not available yet. Sponsor and crypto payment are placeholders:
-     no links, wallet addresses, or checkout are published in the app. */
+     which is not available yet, and no Pro checkout is configured. Support
+     is via the coffee (donate) icon, which opens the official donate page. */
   function renderPro(main) {
     setTitle("Pro & support", "Optional Pro plan, license key, and support");
     var ent = Core.entitlementsFor(state.settings);
@@ -2097,13 +2093,9 @@
 
     var supportCard = h("div", { class: "card" }, [
       h("h3", { text: "Support TravelForge" }),
-      h("p", { text: "Sponsor links will appear here once they are published by A.R.J. Until then, the best support is using TravelForge, keeping backups, and following the project page." }),
-      h("p", { text: "Crypto payment gateway: planned with the Pro launch. No wallet address is published in the app yet \u2014 do not send payment to any address claiming to be TravelForge unless it is listed on the official project page." })
+      h("p", { text: "To support A.R.J, use the coffee (donate) icon in the menu or at the bottom of the app \u2014 it opens the official donate page." }),
+      h("p", { text: "Only trust donation details on that official donate page. Do not send payment to any address or link claiming to be TravelForge from anywhere else." })
     ]);
-    supportCard.appendChild(h("p", {}, [
-      "Official project page: ",
-      h("a", { href: REPO_URL, target: "_blank", rel: "noopener noreferrer", text: "github.com/ARJ-CODEX/travelforge" })
-    ]));
     main.appendChild(supportCard);
     main.appendChild(h("p", { text: "TravelForge by A.R.J \u00B7 FORGE. Free features never require payment, an account, or a connection." }));
   }
@@ -2346,10 +2338,7 @@
       })
     ]);
     main.appendChild(danger);
-    main.appendChild(h("p", {}, [
-      "TravelForge by A.R.J \u00B7 FORGE \u00B7 Offline and private: no account, tracking, or advertising. Project page: ",
-      h("a", { href: REPO_URL, target: "_blank", rel: "noopener noreferrer", text: "github.com/ARJ-CODEX/travelforge" })
-    ]));
+    main.appendChild(h("p", { text: "TravelForge by A.R.J \u00B7 FORGE \u00B7 Offline and private: no account, tracking, or advertising." }));
   }
 
   function printTrip(trip) {

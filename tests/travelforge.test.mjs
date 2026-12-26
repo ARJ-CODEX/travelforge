@@ -306,9 +306,15 @@ test("desktop shell is locked down; android config is https-only", () => {
 
 test("credits law: only A.R.J, repository URL present everywhere it belongs", () => {
   const repo = "https://github.com/ARJ-CODEX/travelforge";
-  for (const f of ["README.md", "GUIDE.md", "guide.js", "app.js", "index.html"]) {
+  for (const f of ["README.md", "GUIDE.md", "guide.js"]) {
     assert.ok(read(f).includes(repo) || read(f).includes("github.com/ARJ-CODEX/travelforge"), f);
   }
+  // No duplicate visible repo text link in the app UI: the three A.R.J
+  // icons (GitHub / apps home / coffee donate) carry those links.
+  for (const f of ["app.js", "index.html"]) {
+    assert.ok(!read(f).includes("github.com/ARJ-CODEX/travelforge"), f + " has no duplicate repo text link");
+  }
+  assert.ok(read("index.html").includes("https://arj-donate.pages.dev"), "coffee donate icon link");
   for (const f of ["desktop/package.json", "mobile/package.json"]) {
     const pkg = JSON.parse(read(f));
     assert.equal(pkg.author, "A.R.J", f);
@@ -387,13 +393,15 @@ test("pro entitlements: free is complete, key format validated, no fake activati
   const text = ["app.js", "core.js", "guide.js", "README.md", "GUIDE.md"].map(read).join("\n");
   assert.ok(!/\b(0x[a-fA-F0-9]{40}|bc1[a-z0-9]{20,}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b/.test(text),
     "no wallet addresses");
-  assert.match(text, /No wallet address is published/);
+  assert.match(text, /official donate page/);
+  assert.ok(!/No wallet address is published|sponsor link.*not configured/i.test(text),
+    "no sponsor contradiction");
   assert.match(text, /Pro & support/);
 });
 
 test("service worker caches the shell and cleans old caches", () => {
   const sw = read("sw.js");
-  assert.match(sw, /travelforge-v8/);
+  assert.match(sw, /travelforge-v10/);
   assert.match(sw, /allSettled/, "missing binary icons must not fail offline install");
   assert.match(sw, /OPTIONAL/);
   assert.ok(existsSync(root + ".github/workflows/ci.yml"), "CI workflow present");

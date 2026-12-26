@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (p) => readFileSync(root + p, "utf8");
 
 test("locale-en packaged everywhere and SW cache bumped, no SW in Android stage", () => {
-  assert.match(read("sw.js"), /travelforge-v8/);
+  assert.match(read("sw.js"), /travelforge-v10/);
   assert.match(read("sw.js"), /locale-en\.js/);
   const stage = read("mobile/scripts/stage-web.mjs");
   assert.match(stage, /"locale-en\.js"/);
@@ -361,9 +361,11 @@ test("round4 B1 checkbox re-render keeps scroll position and focus", () => {
   const el = { getAttribute: () => "Packed: Socks",
     focus: (opts) => calls.push(["focus", opts]) };
   const sandbox = {
-    window: { scrollY: 640, scrollTo: (x, y) => calls.push(["scrollTo", x, y]) },
     render: () => calls.push(["render-scroll-top"]),
-    document: { querySelectorAll: () => [el] }
+    document: { querySelectorAll: () => [el],
+      getElementById: (id) => id === "main"
+        ? { get scrollTop() { return 640; },
+            set scrollTop(y) { calls.push(["scrollTo", 0, y]); } } : null }
   };
   vm.createContext(sandbox);
   vm.runInContext(app.slice(start, end) + "\n;this.__rkf=renderKeepingFocus;", sandbox);
@@ -704,8 +706,10 @@ test("round7 F4 adoptRemote keeps modal focus and unsaved settings draft", () =>
     document: { activeElement: modalInput,
       getElementById: (id) => id === "modal-root"
         ? { contains: (el) => el === modalInput }
-        : id === "home-currency" ? currencyEl : null },
-    window: { scrollY: 300, scrollTo: (x, y) => scrollLog.push(y) },
+        : id === "home-currency" ? currencyEl
+        : id === "main"
+          ? { get scrollTop() { return 300; },
+              set scrollTop(y) { scrollLog.push(y); } } : null },
     /* render() rebuilds <main>: settings inputs are recreated from adopted
        state and focus/scroll are reset — simulate exactly that. */
     render: () => {

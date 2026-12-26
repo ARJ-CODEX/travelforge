@@ -146,8 +146,10 @@ function storageHarness() {
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k)
     },
-    document: { activeElement: null, getElementById: () => null },
-    window: { scrollY: 640, scrollTo: (x, y) => scrolls.push([x, y]) },
+    document: { activeElement: null,
+      getElementById: (id) => id === "main"
+        ? { get scrollTop() { return 640; },
+            set scrollTop(y) { scrolls.push([0, y]); } } : null },
     render: () => {}, toast: () => {}
   };
   vm.createContext(sandbox);

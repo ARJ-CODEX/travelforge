@@ -282,7 +282,8 @@
      can be format-checked and stored (masked) locally, but format validity alone
      never grants Pro: plan becomes "pro" only when licenseStatus is "verified",
      which a future verification step (online or signed offline key) will set.
-     No payment details, wallet addresses, or checkout exist in the app yet. */
+     No Pro checkout is configured; support is via the coffee (donate) icon
+     linking to the official donate page. */
   var FREE_FEATURES = [
     { id: "trips", name: "Trips, itinerary, and bookings", description: "Day-by-day timeline, confirmation codes, document expiry warnings. Up to 200 trips and 2,000 items per list on this device." },
     { id: "expenses", name: "Expenses, budget, and packing", description: "Per-currency totals with your own exchange rates; six packing templates." },

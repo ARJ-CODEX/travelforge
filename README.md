@@ -13,17 +13,17 @@ Plan the whole journey in one place: day-by-day itinerary timeline, bookings wit
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.2 (2026-12-22)
+**Current version:** 1.1.3 (2026-12-26)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.2`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.3`)
 
-Version 1.1.2 is a native Android release by A.R.J. Download `TravelForge-1.1.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.3 is a native Android release by A.R.J. Download `TravelForge-1.1.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
 - Download only from the official GitHub Releases page above.
 - Verify the SHA-256 checksum of every downloaded asset against `SHA256SUMS` published with this release before installing or running it; checksum verification does not replace code signing.
-- No Pro checkout, sponsor link, crypto gateway, or wallet address is configured in this release, and no payment is taken in the app. The free version is complete.
+- No Pro checkout is configured in this release, and no payment is taken in the app. To support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
 - See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
 <!-- download-status:end -->
 
@@ -65,7 +65,7 @@ Your trips are stored locally per device. Export a backup from **Data & settings
 - **Clear first run** — welcome with three first steps, labeled sample trip, one primary action per empty state, required fields marked, optional trip details under "More options", item counts on trip tabs.
 - **Navigation and accessibility** — Back (shown whenever a previous view exists)/Close/Escape and Android/browser back, unsaved-change confirmation, keyboard support, visible focus, reduced-motion support, large touch targets.
 - **Private by design** — no account, tracking, advertising, or network sync. Data stays on the device.
-- **Free and complete; Pro planned** — every current feature is free with no time limit, up to 200 trips and 2,000 items per list on the device. The **Pro & support** view shows the current plan, planned Pro extras (advanced reports, custom packing templates, trip sharing, optional encrypted sync), and license-key entry with on-device format/checksum validation (only the last 4 characters are stored; Pro activates only after verification). Sponsor links and a crypto payment gateway are placeholders until published by A.R.J — no wallet address or checkout is in the app yet.
+- **Free and complete; Pro planned** — every current feature is free with no time limit, up to 200 trips and 2,000 items per list on the device. The **Pro & support** view shows the current plan, planned Pro extras (advanced reports, custom packing templates, trip sharing, optional encrypted sync), and license-key entry with on-device format/checksum validation (only the last 4 characters are stored; Pro activates only after verification). To support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev — only trust donation details on that official page.
 
 ## Build from source
 

@@ -85,23 +85,27 @@ test("Reveal/Hide re-renders in place: scroll and same-item focus kept", () => {
   const segment = app.slice(start, end);
   let buttons = [];
   const scrolls = [];
+  const scroller = { scrollTop: 640 };
   const sandbox = {
     revealedSecrets: Object.create(null),
-    window: { scrollY: 640, scrollTo: (x, y) => scrolls.push([x, y]) },
-    document: { querySelectorAll: () => buttons },
+    document: { querySelectorAll: () => buttons,
+      getElementById: (id) => id === "main"
+        ? { get scrollTop() { return scroller.scrollTop; },
+            set scrollTop(y) { scroller.scrollTop = y; scrolls.push([0, y]); } }
+        : null },
     h: (tag, attrs, children) => ({ tag, attrs, children,
       getAttribute: (k) => attrs[k],
       focus(opts) { this.focusedWith = opts; } }),
     render() {
       // Simulate render(): fresh buttons, scroll reset to top.
-      sandbox.window.scrollY = 0;
+      scroller.scrollTop = 0;
       buttons = ["bk-1", "bk-2"].map((id) => sandbox.revealButton(id));
     }
   };
   vm.createContext(sandbox);
   vm.runInContext(segment + "\nthis.revealButton = revealButton;", sandbox);
   sandbox.render();
-  sandbox.window.scrollY = 640; // reader scrolled down the bookings list
+  scroller.scrollTop = 640; // reader scrolled down the bookings list
   buttons[1].attrs.onclick();
   assert.equal(sandbox.revealedSecrets["bk-2"], true);
   assert.equal(buttons[1].children[0], "Hide");
@@ -109,7 +113,7 @@ test("Reveal/Hide re-renders in place: scroll and same-item focus kept", () => {
     "focus returns to the same item's button, not the first Reveal");
   assert.equal(buttons[0].focusedWith, undefined);
   assert.deepEqual(scrolls.at(-1), [0, 640], "scroll position restored, not top");
-  sandbox.window.scrollY = 640;
+  scroller.scrollTop = 640;
   buttons[1].attrs.onclick();
   assert.equal(sandbox.revealedSecrets["bk-2"], undefined);
   assert.equal(buttons[1].children[0], "Reveal");

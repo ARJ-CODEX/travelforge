@@ -18,6 +18,8 @@
       "../sw.js",
       "../icon.svg",
       "../icon-192.png",
+      "../arj-home.webp",
+      "../arj-donate.webp",
       "../icon-512.png",
       "../icon-maskable-512.png",
       "../apple-touch-icon.png",
@@ -74,5 +76,5 @@
     "dist:win": "electron-builder --win nsis portable --x64",
     "start": "electron ."
   },
-  "version": "1.1.2"
+  "version": "1.1.3"
 }

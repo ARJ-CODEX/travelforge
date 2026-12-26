@@ -5,17 +5,17 @@ TravelForge by A.R.J is an installable offline trip planner for Android and Wind
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.2 (2026-12-22)
+**Current version:** 1.1.3 (2026-12-26)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.2`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.3`)
 
-Version 1.1.2 is a native Android release by A.R.J. Download `TravelForge-1.1.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.3 is a native Android release by A.R.J. Download `TravelForge-1.1.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
 - Download only from the official GitHub Releases page above.
 - Verify the SHA-256 checksum of every downloaded asset against `SHA256SUMS` published with this release before installing or running it; checksum verification does not replace code signing.
-- No Pro checkout, sponsor link, crypto gateway, or wallet address is configured in this release, and no payment is taken in the app. The free version is complete.
+- No Pro checkout is configured in this release, and no payment is taken in the app. To support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
 - See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
 <!-- download-status:end -->
 
@@ -108,9 +108,9 @@ The **Pro & support** view shows your current plan and the planned **TravelForge
 
 If you already have a Pro license key, enter it under **Pro & support → License key**. Keys look like `TF1-XXXXX-XXXXX-XXXXX-C` and never contain `I`, `L`, `O`, `0`, or `1`. The app checks the key format and checksum on this device and stores **only the last 4 characters**; keep your full key somewhere safe. A format-valid key is saved as *pending verification* — it does **not** activate Pro by itself. Pro activates only after license verification, which becomes available when Pro launches; until then your plan remains Free. **Remove saved key** deletes the saved key from the device without affecting trips or settings. Importing a backup never grants Pro: a license in a backup returns to pending verification until it is verified again.
 
-### Sponsor and crypto payment
+### Support
 
-Sponsor links will appear in **Pro & support** once they are published by A.R.J. A crypto payment gateway is planned with the Pro launch. **No wallet address is published in the app yet** — do not send payment to any address claiming to be TravelForge unless it is listed on the official project page: https://github.com/ARJ-CODEX/travelforge
+To support A.R.J, use the coffee (donate) icon in the menu or at the bottom of the app, which opens the official donate page: https://arj-donate.pages.dev. Only trust donation details on that official page — do not send payment to any address or link claiming to be TravelForge from anywhere else.
 
 ## 15. About
 
