@@ -1,6 +1,6 @@
 # TravelForge Research
 
-Research completed before implementation. TravelForge is an installable Android and Windows app by A.R.J (FORGE brand); the shared interface code is an implementation detail, not a web product.
+Research completed before implementation. TravelForge is an installable Android and Windows app (FORGE brand); the shared interface code is an implementation detail, not a web product.
 
 ## Competitor findings
 

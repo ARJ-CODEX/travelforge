@@ -1,4 +1,4 @@
-/* Stage the shared TravelForge interface into the Android shell by A.R.J.
+/* Stage the shared TravelForge interface into the Android shell.
    Only the listed app files are copied; nothing else enters the APK. */
 import { copyFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";

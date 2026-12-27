@@ -1,10 +1,10 @@
 # TravelForge
 
-**Offline trip planner for Android and Windows, by A.R.J.**
+**Offline trip planner for Android and Windows,.**
 
 Repository: https://github.com/ARJ-CODEX/travelforge
 
-TravelForge is an installable, offline trip-planning app for **Android** and **Windows** by **A.R.J**, published under the **FORGE** brand. It is an app you install on your phone or computer — not a website, and it needs no account, server, or connection.
+TravelForge is an installable, offline trip-planning app for **Android** and **Windows**, published under the **FORGE** brand. It is an app you install on your phone or computer — not a website, and it needs no account, server, or connection.
 
 On first launch a short welcome explains the three first steps and a labeled sample trip lets you explore safely. Creating a trip requires only a title; dates, budget, timezone, travelers, and notes are optional and can be added later.
 
@@ -13,11 +13,11 @@ Plan the whole journey in one place: day-by-day itinerary timeline, bookings wit
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.3 (2026-12-26)
+**Current version:** 1.1.4 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.4`)
 
-Version 1.1.3 is a native Android release by A.R.J. Download `TravelForge-1.1.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.4 is a native Android release. Download `TravelForge-1.1.4-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -40,7 +40,7 @@ Back inside TravelForge works immediately: it closes the open panel, sheet, or v
 3. Tap **Install**, then open TravelForge from the home screen. The suitcase-and-compass icon, with its dotted route and red location pin, remains complete under circle, squircle, and rounded-square launcher masks.
 4. TravelForge works fully offline after installation.
 
-The CI workflow builds an unsigned debug test APK (with SHA256SUMS) only; the signed release APK above is built and published by A.R.J with the owner signing key, which is never stored in this repository.
+The CI workflow builds an unsigned debug test APK (with SHA256SUMS) only; the signed release APK above is built and published with the owner signing key, which is never stored in this repository.
 
 ### Windows (installer or portable)
 

@@ -1,4 +1,4 @@
-/* TravelForge Windows desktop shell by A.R.J.
+/* TravelForge Windows desktop shell.
    Security: sandboxed renderer, context isolation, no Node exposure, no IPC surface,
    navigation and window-open locked to the local app files. */
 "use strict";

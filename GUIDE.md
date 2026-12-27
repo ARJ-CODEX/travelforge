@@ -1,15 +1,15 @@
 # TravelForge User Guide
 
-TravelForge by A.R.J is an installable offline trip planner for Android and Windows, published under the FORGE brand. This guide is also available inside the app under **Guide**. Project page: https://github.com/ARJ-CODEX/travelforge
+TravelForge is an installable offline trip planner for Android and Windows, published under the FORGE brand. This guide is also available inside the app under **Guide**. Project page: https://github.com/ARJ-CODEX/travelforge
 
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.3 (2026-12-26)
+**Current version:** 1.1.4 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/travelforge/releases) (tag `v1.1.4`)
 
-Version 1.1.3 is a native Android release by A.R.J. Download `TravelForge-1.1.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.4 is a native Android release. Download `TravelForge-1.1.4-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -114,7 +114,7 @@ To support A.R.J, use the coffee (donate) icon in the menu or at the bottom of t
 
 ## 15. About
 
-TravelForge is published under the FORGE brand by A.R.J. Project page: https://github.com/ARJ-CODEX/travelforge — the repository contains this guide, release notes, and build instructions. Only install builds obtained from the owner.
+TravelForge is published under the FORGE brand. Project page: https://github.com/ARJ-CODEX/travelforge — the repository contains this guide, release notes, and build instructions. Only install builds obtained from the owner.
 
 ## 16. Platform notes
 

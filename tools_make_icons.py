@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate TravelForge icons by A.R.J.
+"""Generate TravelForge icons.
 
 Clean flat 2D fusion: a strapped suitcase whose front clasp is a compass
 dial, with a dotted route looping around the case from a start dot to a

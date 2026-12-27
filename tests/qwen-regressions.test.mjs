@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (p) => readFileSync(root + p, "utf8");
 
 test("locale-en packaged everywhere and SW cache bumped, no SW in Android stage", () => {
-  assert.match(read("sw.js"), /travelforge-v10/);
+  assert.match(read("sw.js"), /travelforge-v11/);
   assert.match(read("sw.js"), /locale-en\.js/);
   const stage = read("mobile/scripts/stage-web.mjs");
   assert.match(stage, /"locale-en\.js"/);

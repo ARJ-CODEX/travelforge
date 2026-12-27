@@ -1,4 +1,4 @@
-/* TravelForge application by A.R.J. Offline-first; all data stays on this device. */
+/* TravelForge application. Offline-first; all data stays on this device. */
 (function () {
   "use strict";
   var Core = window.TravelForgeCore;
@@ -1971,7 +1971,7 @@
     var intro = h("div", { class: "card" }, [
       h("h3", { text: "Start in three steps" }),
       h("p", { text: "1. Create a trip (only a title is required). 2. Add itinerary items and bookings. 3. Track expenses and packing, then export a backup from Data & settings before you travel." }),
-      h("p", { text: "TravelForge is an installable offline app for Android and Windows by A.R.J. This guide is also available as GUIDE.md with the app files." })
+      h("p", { text: "TravelForge is an installable offline app for Android and Windows. This guide is also available as GUIDE.md with the app files." })
     ]);
     intro.appendChild(h("div", { class: "toolbar" }, [
       button("Create a trip", "primary-button compact", function () { openTripForm(null); }),
@@ -2000,7 +2000,7 @@
       });
       main.appendChild(guideSection);
     });
-    var about = h("p", { text: "TravelForge by A.R.J \u00B7 FORGE." });
+    var about = h("p", { text: "TravelForge \u00B7 FORGE." });
     main.appendChild(about);
   }
   /* ---------- Pro & support ----------
@@ -2097,7 +2097,7 @@
       h("p", { text: "Only trust donation details on that official donate page. Do not send payment to any address or link claiming to be TravelForge from anywhere else." })
     ]);
     main.appendChild(supportCard);
-    main.appendChild(h("p", { text: "TravelForge by A.R.J \u00B7 FORGE. Free features never require payment, an account, or a connection." }));
+    main.appendChild(h("p", { text: "TravelForge \u00B7 FORGE. Free features never require payment, an account, or a connection." }));
   }
   function renderData(main) {
     setTitle("Data & settings", "Backup, export, print, and settings");
@@ -2338,7 +2338,7 @@
       })
     ]);
     main.appendChild(danger);
-    main.appendChild(h("p", { text: "TravelForge by A.R.J \u00B7 FORGE \u00B7 Offline and private: no account, tracking, or advertising." }));
+    main.appendChild(h("p", { text: "TravelForge \u00B7 FORGE \u00B7 Offline and private: no account, tracking, or advertising." }));
   }
 
   function printTrip(trip) {
@@ -2388,7 +2388,7 @@
       });
     }
     area.appendChild(h("p", { text: "Keep this summary private: it contains confirmation codes you entered." }));
-    area.appendChild(h("p", { text: "TravelForge by A.R.J" }));
+    area.appendChild(h("p", { text: "TravelForge" }));
     if (isNative()) {
       /* WebView has no print dialog: share a printable HTML summary. */
       exportFile("travelforge-trip-summary.html",
@@ -2447,7 +2447,7 @@
   /* Exposed for automated browser tests only; no user data leaves the device. */
   window.__travelforge = { getState: function () { return state; }, navigate: navigate, version: Core.VERSION };
 
-/* ---- Back law (2026-12-17) by A.R.J ----
+/* ---- Back law (2026-12-17) ----
    Internal Back is immediate unless unsaved data or a running operation
    would be lost. Back on the root screen (Android) and closing the desktop
    window ask Stay/Exit first. The Android shell calls __arjBack(); the

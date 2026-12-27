@@ -2,7 +2,12 @@
 
 Official downloads: https://github.com/ARJ-CODEX/travelforge/releases
 
-All notable changes to TravelForge are recorded here. TravelForge is an installable offline app for Android and Windows by A.R.J (FORGE brand).
+All notable changes to TravelForge are recorded here. TravelForge is an installable offline app for Android and Windows (FORGE brand).
+
+## [1.1.4] - 2026-12-27
+
+- Interface cleanup: the redundant author label was removed from the app interface. The © A.R.J line and the GitHub, apps home, and coffee donate icons remain in place.
+- Refreshed the app shell cache so the updated pages load cleanly after updating.
 
 ## [1.1.3] - 2026-12-26
 

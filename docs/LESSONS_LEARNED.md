@@ -1,6 +1,6 @@
 # TravelForge Lessons Learned
 
-Decisions, bugs avoided, tests, and reusable patterns from building TravelForge 1.0.0 (installable Android and Windows app by A.R.J, FORGE brand).
+Decisions, bugs avoided, tests, and reusable patterns from building TravelForge 1.0.0 (installable Android and Windows app, FORGE brand).
 
 ## Decisions
 

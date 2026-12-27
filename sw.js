@@ -1,6 +1,6 @@
-/* TravelForge offline cache by A.R.J. Cache-first for the app shell; no network data is fetched. */
+/* TravelForge offline cache. Cache-first for the app shell; no network data is fetched. */
 "use strict";
-var CACHE = "travelforge-v10";
+var CACHE = "travelforge-v11";
 var ASSETS = [
   "./", "./index.html", "./arj-home.webp", "./arj-donate.webp", "./style.css", "./core.js", "./guide.js", "./app.js",
   "./manifest.webmanifest", "./locale-en.js"

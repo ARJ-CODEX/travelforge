@@ -1,4 +1,4 @@
-/* TravelForge core logic by A.R.J. Pure, dependency-free, testable in Node and the browser. */
+/* TravelForge core logic. Pure, dependency-free, testable in Node and the browser. */
 (function (global) {
   "use strict";
   var VERSION = 1;
@@ -660,7 +660,7 @@
     trip.expenses.slice().sort(function (a, b) { return a.date.localeCompare(b.date); }).forEach(function (e) {
       lines.push("  " + (e.date || "No date") + "  " + e.description + "  " +
         formatMoney(e.amount, e.currency) + (e.paidBy ? "  paid by " + e.paidBy : "")); });
-    lines.push("", "TravelForge by A.R.J");
+    lines.push("", "TravelForge");
     return lines.join("\n") + "\n";
   }
   function importPreview(state) {
