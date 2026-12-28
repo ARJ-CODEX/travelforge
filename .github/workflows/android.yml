@@ -1,0 +1,74 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Pillow
+        run: pip install pillow
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+      - name: Stage web assets
+        run: node mobile/scripts/stage-web.mjs
+      - name: Run tests
+        run: node --test tests/*.test.mjs
+      - name: Create Android project
+        working-directory: mobile
+        run: npx cap add android && npx cap sync android
+      - name: Patch Android project
+        run: node mobile/scripts/patch-android.mjs
+      - name: Adaptive launcher icons
+        run: |
+          python3 - <<'PY'
+          from PIL import Image
+          import os, glob
+          src = Image.open("icon-512.png").convert("RGBA")
+          bg = Image.new("RGBA", (512, 512), (11, 11, 15, 255))
+          fg = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+          fg.paste(src, (0, 0), src)
+          bg.save("mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_background.png")
+          fg.save("mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png")
+          for d in glob.glob("mobile/android/app/src/main/res/mipmap-*dpi"):
+              for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                  path = os.path.join(d, name)
+                  if os.path.exists(path) or name == "ic_launcher_round.png":
+                      src.resize((192, 192), Image.LANCZOS).save(path)
+          print("adaptive-icon assets written")
+          PY
+      - name: Build debug APK
+        working-directory: mobile/android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Name and checksum APK
+        run: |
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk TravelForge-unsigned-test-build.apk
+          sha256sum TravelForge-unsigned-test-build.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TravelForge-android-apk
+          path: |
+            TravelForge-unsigned-test-build.apk
+            SHA256SUMS
